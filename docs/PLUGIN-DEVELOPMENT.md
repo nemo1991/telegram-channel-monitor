@@ -6,6 +6,10 @@
 >
 > 本文只写**现状与用法**。设计取舍见 [`ADR-001-plugin-system.md`](ADR-001-plugin-system.md)，
 > 最小可运行代码见 [`../examples/README.md`](../examples/README.md)（示例被 CI 真实加载执行，是活文档）。
+>
+> **3.0.1 更新**：插件管理已升级为设置页第 8 个独立页签；新增「插件源」分发通道
+> （HTTPS 索引 + zip 包下载安装）与 `tgmon-cli plugin` 子命令。详见
+> [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md)。
 
 ---
 

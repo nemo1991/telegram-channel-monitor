@@ -18,6 +18,10 @@ from dataclasses import dataclass, field
 # 因为未来版本可能新增能力名,旧宿主应能跳过而非崩。
 KNOWN_CAPABILITIES = frozenset({"events", "export", "cli", "ui", "schedule"})
 
+# 插件系统契约版本 — 与营销版本号解耦。放在 manifest（最底层、被 host 与
+# registry 共同依赖）作为单一真源，host 再导出它兼容既有 import 路径。
+PLUGIN_API_VERSION = "3.0.0"
+
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
 
 

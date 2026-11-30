@@ -39,16 +39,31 @@ def _make_plugin_dir(root, plugin_id: str, *, body: str = "") -> None:
 
 
 class _FakeHost:
-    """带 records() 的宿主替身 — 供装配层测试注入。"""
+    """带 records() 的宿主替身 — 供装配层测试注入。
+
+    3.0.1 起设置页构造 PluginManagerPage 需要 host 的源管理 / 配置 / 订阅
+    等完整表面；这里内部持一个真实 PluginHost 做默认委托，只覆盖 records()
+    为最小伪造数据。避免替身随生产 API 增长而逐个补方法。
+    """
 
     def __init__(self, contributions: dict[str, UiContribution | None]) -> None:
         self._records = {
-            pid: SimpleNamespace(ui_contribution=c, state=PluginState.ACTIVE)
+            pid: SimpleNamespace(
+                ui_contribution=c,
+                state=PluginState.ACTIVE,
+                manifest=SimpleNamespace(name=pid, version="0.1.0"),
+                source="test",
+                error=None,
+            )
             for pid, c in contributions.items()
         }
+        self._delegate = PluginHost()
 
     def records(self):
         return self._records
+
+    def __getattr__(self, name: str):
+        return getattr(self._delegate, name)
 
 
 def _read_ui(host: PluginHost, pid: str) -> UiContribution | None:
