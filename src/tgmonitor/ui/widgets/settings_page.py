@@ -11,7 +11,7 @@
 2026-11-21:手机号+验证码登录因下发渠道问题在本版本移除,登录方式只保留
 二维码扫码(QrLoginDialog);phone 字段及 .env 的 TG_PHONE 一并删除。
 
-7 个分组(前 6 个走 FormSection,监听频道为自定义 QGroupBox):
+8 个分组(前 6 个走 FormSection,监听频道与插件管理为自定义 QGroupBox):
   1. 账户凭证       — API ID / Hash / Session 目录 + 二维码登录/登出入口
   2. 监听频道管理   — 已加入 / 已监听双栏 + 搜索 + 全量同步(2.0.6 迁入)
   3. 网络代理       — SOCKS5 URL + 测试连接
@@ -19,6 +19,7 @@
   5. 对象存储       — 后端 + 本地目录 / S3 凭据
   6. 策略           — 媒体下载策略
   7. 同步参数       — chat_delay / page_delay / resume_from_saved
+  8. 插件管理       — 已安装插件 + 插件源(3.0.1 从账户组按钮升级为独立页签)
   底部固定按钮栏
 """
 
@@ -133,8 +134,9 @@ class SettingsPage(QWidget):
         # 顶部空间直接给第一张卡片。全局 #pageTitle QSS 规则保留给其它页。
 
         # 2026-11-24 v2.0.10 issue #131:左侧分组导航 + 搜索,右侧明细。
-        # 左侧导航只做「显隐切换」——7 个分组仍是原 groupbox,全部留同一
-        # scroll_content 里;不新增 QGroupBox(布局测试硬断言恰好 7 个)。
+        # 左侧导航只做「显隐切换」——8 个分组仍是原 groupbox,全部留同一
+        # scroll_content 里(布局测试硬断言恰好 8 个:6 FormSection +
+        # 监听频道 + 3.0.1 插件管理)。
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -187,6 +189,8 @@ class SettingsPage(QWidget):
         self._build_objectstore(form_root)
         self._build_policy(form_root)
         self._build_sync(form_root)
+        # 3.0.1:插件管理从「账户凭证」里的按钮升级为第 8 个独立页签。
+        self._build_plugin_manager(form_root)
 
         # 尾部 stretch 保留:其它分组按 sizeHint 紧凑排列,余量落到这里。
         # 监听分组单独带大 stretch(见 _build_channel_monitor),选中时几乎
@@ -208,6 +212,12 @@ class SettingsPage(QWidget):
             )
         for section in self._sections[1:]:
             self._register_form_section(section)
+        # 3.0.1:插件管理页签排在最后(同步参数之后)。
+        self._register_nav_entry(
+            self._plugin_gb.title(),
+            self._plugin_gb,
+            "插件 插件管理 源 安装 下载 启用 停用 配置",
+        )
         for title, _, _ in self._nav_entries:
             self.nav_list.addItem(QListWidgetItem(title))
         self.nav_list.setCurrentRow(0)  # 默认显示首组「账户凭证」
@@ -345,19 +355,35 @@ class SettingsPage(QWidget):
         session_row.addWidget(self.btn_qr_login)
         session_row.addWidget(self.btn_logout)
 
-        # 2026-11-27 阶段 4:插件管理入口 —— 挂在账户分组内部,不新增
-        # QGroupBox(布局测试硬断言恰好 7 个)。用 gb.layout() 底部追加按钮行,
-        # 与登录/登出入口同组但独立成行,不参与 _collect()/保存 .env。
-        plugin_row = QHBoxLayout()
-        self.btn_plugin_manager = QPushButton(self.tr("插件管理"))
-        self.btn_plugin_manager.setObjectName("settingsPluginManagerBtn")
-        self.btn_plugin_manager.setToolTip(self.tr("启用 / 停用插件与配置"))
-        self.btn_plugin_manager.clicked.connect(self._on_manage_plugins)
-        plugin_row.addWidget(self.btn_plugin_manager)
-        plugin_row.addStretch(1)
-        gb_layout = gb.layout()
-        assert isinstance(gb_layout, QVBoxLayout)
-        gb_layout.addLayout(plugin_row)
+        # 3.0.1:插件管理已从本组按钮升级为独立页签(见 _build_plugin_manager),
+        # 账户组不再持有入口,保持「账户凭证」只管凭据的历史语义。
+
+    def _build_plugin_manager(self, root: QVBoxLayout) -> None:
+        """插件管理(3.0.1)— 第 8 个分组,内部嵌 PluginManagerPage。
+
+        不经 FormSection:它不写 .env,数据走 plugins/ 自己的 JSON 文件。
+        host 单例在 bootstrap 时已激活;页面自身订阅状态变更,设置页只在
+        `plugins_changed` 上转给 MainWindow 做插件 UI 页增量同步。
+        """
+        from tgmonitor.plugins.host import PLUGIN_HOST
+        from tgmonitor.ui.widgets.plugin_manager_page import PluginManagerPage
+
+        box = QGroupBox(self.tr("插件管理"))
+        box.setObjectName("settingsPluginManagerGroup")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(16, 40, 16, 16)
+        box_layout.setSpacing(12)
+        self.plugin_manager_page = PluginManagerPage(
+            PLUGIN_HOST,
+            self._loop,
+            box,
+            on_changed=self.plugins_changed.emit,
+        )
+        box_layout.addWidget(self.plugin_manager_page, 1)
+        box.setMinimumHeight(480)
+        box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        root.addWidget(box, 1)
+        self._plugin_gb = box
 
     def _build_channel_monitor(self, root: QVBoxLayout) -> None:
         """监听频道管理 — 从频道页迁入的 ChannelWidget 单实例(2.0.6)。
@@ -397,23 +423,6 @@ class SettingsPage(QWidget):
         self.btn_qr_login.setEnabled(not logged_in)
         self.btn_logout.setVisible(logged_in)
         self.btn_logout.setEnabled(logged_in)
-
-    def _on_manage_plugins(self) -> None:
-        """设置页「插件管理」— 打开管理对话框(构造注入单例 host)。
-
-        对话框热切换插件成功后发 `plugins_changed`,MainWindow 接线重建插件
-        UI 页面。host 单例在 bootstrap 时已激活,这里直接用;对话框关闭时
-        自行退订状态通知。对话框异常只记日志,不影响设置页其它操作。
-        """
-        from tgmonitor.plugins.host import PLUGIN_HOST
-        from tgmonitor.ui.widgets.plugin_manager_dialog import PluginManagerDialog
-
-        dlg = PluginManagerDialog(
-            PLUGIN_HOST,
-            self.window(),
-            on_changed=self.plugins_changed.emit,
-        )
-        dlg.exec()
 
     def _on_qr_login_clicked(self) -> None:
         """设置页「二维码登录」— 只校验/保存 api 凭据 → 生成二维码 → 弹扫码框。
