@@ -41,15 +41,23 @@ from tgmonitor.plugins.config import (
     write_enabled,
 )
 from tgmonitor.plugins.loader import DiscoveredPlugin, discover_all
-from tgmonitor.plugins.manifest import PluginManifest
+from tgmonitor.plugins.manifest import PLUGIN_API_VERSION, PluginManifest
+from tgmonitor.plugins.registry import (
+    RegistryError,
+    SourceFetchResult,
+    fetch_all_sources,
+    find_remote,
+    install_plugin,
+    read_installed,
+    read_sources,
+    uninstall_plugin,
+)
 from tgmonitor.plugins.schedule import JobSnapshot, SchedulerView, TaskTable
 
 log = logging.getLogger(__name__)
 
-# 插件系统的契约版本 — 与 app 营销版本号解耦。插件的 min_app_version 与
-# 这个比,而不是 `__version__`(2.1.7):这样 3.0.0 发版前就能加载插件开发,
-# 且发版时的 6 处 bump 不需要动插件系统。
-PLUGIN_API_VERSION = "3.0.0"
+# PLUGIN_API_VERSION 单一真源在 manifest.py，这里 re-export 兼容既有
+# `from tgmonitor.plugins.host import PLUGIN_API_VERSION` 的调用方（含测试）。
 
 
 class PluginState(str, Enum):
@@ -104,6 +112,9 @@ class PluginHost:
         # schedule 能力:宿主统一任务表(按 plugin_id 分区),插件只经 SchedulerView
         # 登记;Task 的物化 / 取消 / 回收都收在这里,不让插件起野任务。
         self._tasks = TaskTable()
+        # 3.0.1 插件源:最近一次抓取的远端目录缓存。UI / CLI 读它展示可安装
+        # 插件;网络失败保留上次成功结果(降级展示,不让列表凭空消失)。
+        self._remote_results: tuple[SourceFetchResult, ...] = ()
 
     @property
     def plugins_dir(self) -> Path:
@@ -510,6 +521,120 @@ class PluginHost:
         all_config = read_all_config(self._plugins_dir)
         all_config[plugin_id] = data
         write_all_config(self._plugins_dir, all_config)
+
+    # ------------------------------------------------------------------
+    # 插件源与远程安装(3.0.1)
+    # ------------------------------------------------------------------
+
+    def sources(self) -> tuple[tuple[str, str], ...]:
+        """已添加的源 `(name, url)` 快照 — UI / CLI 只读。"""
+        return tuple((s.name, s.url) for s in read_sources(self._plugins_dir))
+
+    def add_source(self, name: str, url: str) -> tuple[tuple[str, str], ...]:
+        """添加一个源;非法 URL / 名称抛 `RegistryValidationError`。同名幂等。"""
+        from tgmonitor.plugins.registry import add_source as _add
+
+        sources = _add(self._plugins_dir, name, url)
+        self._notify_state()
+        return tuple((s.name, s.url) for s in sources)
+
+    def remove_source(self, name: str) -> tuple[tuple[str, str], ...]:
+        """删除源;不影响已安装插件(已下载到本地就是本地插件)。"""
+        from tgmonitor.plugins.registry import remove_source as _remove
+
+        sources = _remove(self._plugins_dir, name)
+        self._notify_state()
+        return tuple((s.name, s.url) for s in sources)
+
+    def remote_results(self) -> tuple[SourceFetchResult, ...]:
+        """最近一次抓取的远端目录快照 — 未抓取过时为空元组。"""
+        return self._remote_results
+
+    async def fetch_remote(self, *, getter=None) -> tuple[SourceFetchResult, ...]:
+        """抓取所有源的索引并缓存。
+
+        单个源失败只记在 `SourceFetchResult.error`,不抛;全失败时保留上次
+        成功缓存还是覆盖?这里选择**覆盖**——用户主动点「刷新」时应看到最新
+        状态(全失败就显示错误),但已安装插件完全不受影响。
+        """
+        self._remote_results = await fetch_all_sources(self._plugins_dir, getter=getter)
+        self._notify_state()
+        return self._remote_results
+
+    def installed_versions(self) -> dict[str, str]:
+        """`{plugin_id: version}` — 已安装插件的版本(用于更新提示)。"""
+        return {pid: rec.version for pid, rec in read_installed(self._plugins_dir).items()}
+
+    async def install(
+        self,
+        plugin_id: str,
+        *,
+        source_name: str | None = None,
+        getter=None,
+    ) -> bool:
+        """从已抓取的源安装插件:下载 → 校验 → 原子落盘 → 纳入发现表。
+
+        安装后不自动启用(发现 ≠ 启用的既有契约不变);调用方需要用户确认后
+        再 `enable(plugin_id)`。失败一律只记日志 + 返回 False,不破坏已装版本。
+        `source_name` 用于多源同 id 时指定来源;省略则取首个含该 id 的源。
+        """
+        found = find_remote(self._remote_results, plugin_id)
+        if found is None:
+            # 缓存为空时现场抓一次 —— CLI 单次命令通常没预先 fetch。
+            await self.fetch_remote(getter=getter)
+            found = find_remote(self._remote_results, plugin_id)
+        if found is None:
+            log.warning("插件 %s 不在任何源中,无法安装", plugin_id)
+            return False
+        source, remote = found
+        if source_name is not None and source.name != source_name:
+            candidates = [
+                (result.source, p)
+                for result in self._remote_results
+                for p in result.plugins
+                if p.id == plugin_id and result.source.name == source_name
+            ]
+            if not candidates:
+                log.warning("源 %s 中没有插件 %s", source_name, plugin_id)
+                return False
+            source, remote = candidates[0]
+
+        try:
+            await install_plugin(
+                self._plugins_dir,
+                remote,
+                source.name,
+                api_version=self._api_version,
+                getter=getter,
+            )
+        except RegistryError as exc:
+            log.warning("插件 %s 安装失败: %s", plugin_id, exc)
+            return False
+        # 新插件进发现表 → DISABLED;refresh_discovered 只在有新增时通知,
+        # 覆盖安装(同 id)不新增记录,这里补一次通知让 UI 更新版本号。
+        self.refresh_discovered()
+        self._notify_state()
+        return True
+
+    def uninstall(self, plugin_id: str) -> bool:
+        """卸载插件:先热停用(停任务/退订/注销),再删目录 + 安装记录。
+
+        未发现的插件也能删(按目录名删),但已 ACTIVE 的一定先走 disable 清理
+        运行期能力,避免「插件文件没了但 exporter/任务还活着」的幽灵状态。
+        """
+        rec = self._records.get(plugin_id)
+        if rec is not None and rec.state is not PluginState.DISABLED:
+            self.disable(plugin_id)
+        try:
+            removed = uninstall_plugin(self._plugins_dir, plugin_id)
+        except RegistryError as exc:
+            log.warning("插件 %s 卸载失败: %s", plugin_id, exc)
+            return False
+        if removed:
+            self._records.pop(plugin_id, None)
+            self._discovered.pop(plugin_id, None)
+        self._notify_state()
+        return removed
 
     # ------------------------------------------------------------------
     # schedule 诊断 / 回收

@@ -44,6 +44,7 @@ CLI_SUBCOMMANDS: frozenset[str] = frozenset(
         "media",
         "export",
         "config",
+        "plugin",
         "help",
     }
 )
@@ -293,6 +294,47 @@ def build_parser(
     cfg_set.add_argument("--yes", action="store_true", help="确认执行")
     cfg_sub.add_parser("validate", help="校验存储 / 对象存储后端可达性")
 
+    # ---- plugin(3.0.1):插件管理(源 / 安装 / 启停 / 配置) ----
+    plug_p = sub.add_parser("plugin", help="插件管理(源 / 安装 / 启停 / 配置)")
+    plug_sub = plug_p.add_subparsers(dest="plugin_cmd", required=True)
+    plug_sub.add_parser("list", help="列出已发现插件(状态 / 版本 / 来源)").add_argument(
+        "--json", action="store_true", help="以 JSON 输出"
+    )
+    plug_sub.add_parser("sources", help="列出已添加的源").add_argument(
+        "--json", action="store_true", help="以 JSON 输出"
+    )
+    src_add = plug_sub.add_parser("source-add", help="添加 HTTPS 源")
+    src_add.add_argument("name", help="源名称")
+    src_add.add_argument("url", help="源根 URL(自动拼 /index.json)")
+    src_add.add_argument("--yes", action="store_true", help="确认执行")
+    src_rm = plug_sub.add_parser("source-remove", help="删除源")
+    src_rm.add_argument("name", help="源名称")
+    src_rm.add_argument("--yes", action="store_true", help="确认执行")
+    plug_refresh = plug_sub.add_parser("refresh", help="从所有源抓取最新索引")
+    _add_json_flag(plug_refresh)
+    plug_remote = plug_sub.add_parser("remote", help="列出缓存的远端可安装插件")
+    _add_json_flag(plug_remote)
+    plug_install = plug_sub.add_parser("install", help="从源下载安装插件(默认不启用)")
+    plug_install.add_argument("plugin_id", help="插件 id")
+    plug_install.add_argument("--source", help="多源同 id 时指定来源")
+    plug_install.add_argument("--yes", action="store_true", help="确认执行")
+    plug_uninstall = plug_sub.add_parser("uninstall", help="卸载插件")
+    plug_uninstall.add_argument("plugin_id", help="插件 id")
+    plug_uninstall.add_argument("--yes", action="store_true", help="确认执行")
+    for action in ("enable", "disable"):
+        plug_toggle = plug_sub.add_parser(action, help=f"{action} 插件(即时生效)")
+        plug_toggle.add_argument("plugin_id", help="插件 id")
+        plug_toggle.add_argument("--yes", action="store_true", help="确认执行")
+    plug_cfg_get = plug_sub.add_parser("config-get", help="读取插件配置")
+    plug_cfg_get.add_argument("plugin_id", help="插件 id")
+    plug_cfg_get.add_argument("key", nargs="?", help="键(省略则列出全部)")
+    _add_json_flag(plug_cfg_get)
+    plug_cfg_set = plug_sub.add_parser("config-set", help="设置插件配置(值按 JSON 字面量解析)")
+    plug_cfg_set.add_argument("plugin_id", help="插件 id")
+    plug_cfg_set.add_argument("key", help="键")
+    plug_cfg_set.add_argument("value", help="值(合法 JSON 保类型,否则字符串)")
+    plug_cfg_set.add_argument("--yes", action="store_true", help="确认执行")
+
     # ---- help(2.1.1):打印帮助总览,等同 --help ----
     sub.add_parser("help", help="显示帮助总览")
 
@@ -327,6 +369,7 @@ _DISPATCH = {
     "media": ("tgmonitor.cli.media", "run_media"),
     "export": ("tgmonitor.cli.export", "run_export"),
     "config": ("tgmonitor.cli.config", "run_config"),
+    "plugin": ("tgmonitor.cli.plugin", "run_plugin"),
 }
 
 
