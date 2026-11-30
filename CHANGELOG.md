@@ -5,6 +5,56 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [3.0.1] - 2026-11-30
+
+主题:**插件源分发与插件管理升级** — 在 3.0.0 插件系统上增加「添加源 →
+从源下载安装」的完整通道,并把插件管理从设置页账户组里的按钮升级为独立页签。
+插件契约版本 `PLUGIN_API_VERSION` 仍为 3.0.0(未提高);无数据库 schema 迁移,
+无既有 CLI 命令 / 配置字段删除。
+
+### 新功能
+
+- **插件源协议**(`plugins/registry.py`):源 = HTTPS URL 指向 `index.json`
+  (schema 1),条目含插件 id / 版本 / `artifact{url, sha256, size}`;下载 zip
+  包解压到 `<user_data_dir>/plugins/<id>/`,之后走 3.0.0 既有的双通道发现。
+  只接受 HTTPS(含重定向终检)、强制 SHA256、索引 1 MiB / 包 50 MiB /
+  解压 200 MiB / 500 条目上限、30s 超时;拒绝 zip-slip、绝对路径、反斜杠与
+  符号链接;落盘先解压到隐藏 staging,原子替换且失败回滚,安装失败保留已装
+  版本。新增 `sources.json`(源清单)与 `installed.json`(版本 / 来源记录),
+  与 `enabled.json` / `config.json` 职责严格分离 —— 安装不等于启用。
+- **设置页独立页签**:插件管理从「账户凭证」分组内的按钮升级为设置页左侧
+  导航第 8 项,页面内分「已安装插件 / 插件源」两个子页。前者复用原管理面板
+  (启停 / KV 配置 / 重新发现),后者支持添加/删除源、刷新索引、浏览远端
+  插件与一键安装/卸载。原对话框保留为兼容入口。`test_settings_layout_2007`
+  的分组硬断言由 7 改为 8,主导航 4 项断言不变。
+- **`tgmon-cli plugin` 子命令**:`list` / `sources` / `source-add` /
+  `source-remove` / `refresh` / `remote` / `install` / `uninstall` /
+  `enable` / `disable` / `config-get` / `config-set`,与 GUI 共用同一套
+  `PluginHost` API;写操作需 `--yes`,不需要 Telegram 登录。同步更新
+  `CLI_SUBCOMMANDS` 与 `_DISPATCH`(内置命令数 13 → 14)。
+- **配置解析单一真源**:KV 值的 JSON 字面量解析下沉到 `plugins/config.py`,
+  UI 表格与 CLI `config-set` 共用,避免两处语义漂移。
+
+### 修复
+
+- **插件管理页视觉对齐**:新分组漏配专属 objectName,回落到全局 `QGroupBox`
+  规则导致标题骑在卡片框外、圆角由 10px 掉到 8px;唯一的 `QTabWidget` 全局
+  无规则,落回 Qt 默认直角面板。现与其它设置分组共用卡片 / 框内标题规则,
+  页签补齐圆角,pane 保留圆角外框并以负 margin 与选中页签叠合 1px ——
+  子面板外框在、页签下方也不再有横线缝隙;表格表头首末 section 收圆以显出
+  顶部圆角;`test_settings_layout_2007` 加守护断言防回归。同时收紧页签栏与内容的内边距(面板与源页 8px → 4px),移除与
+  页签名重复的冗余子标题 —— 设置页
+  经 `show_heading=False` 隐藏「已发现插件」,源页删去同名「插件源」标签;
+  对话框仍保留其列表标题,复用同一面板不受影响。
+
+### 文档与 CI
+
+- 新增 [`docs/PLUGIN-SOURCES.md`](docs/PLUGIN-SOURCES.md):索引格式、zip 布局、
+  安全边界、三种入口与文件分工;同步 `docs/README.md`、`PLUGIN-DEVELOPMENT.md`
+  与 `AGENTS.md`。
+- `plugin-contract` job 的 junit 关键守护追加 5 项(zip-slip / 符号链接 /
+  SHA256 不符 / 安装回滚 / CLI 注册表同步),继续断言零 skip 且用例真跑过。
+
 ## [3.0.0] - 2026-11-27
 
 主题:**插件系统 + 应用生命周期重构** — 3.0.0 规划全部落地。自 2.1.7 起 11 个 PR
@@ -5149,7 +5199,8 @@ collection fragility / CI 升级 / UI 视觉 / 早期 review 残留 合并发布
 - 文档明确提示:不要把 `TG_API_ID` / `TG_API_HASH` / 验证码 / session 贴到 issue
 
 <!-- 维护备注:发版时把下面的 compare 基点改成上一个 tag(例:v2.1.6...HEAD → v2.1.7...HEAD),否则链接会像 v1.8.2 那样过期。 -->
-[Unreleased]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/nemo1991/telegram-channel-monitor/compare/v2.1.7...v3.0.0
 [2.1.7]: https://github.com/nemo1991/telegram-channel-monitor/compare/v2.1.6...v2.1.7
 [1.8.2]: https://github.com/nemo1991/telegram-channel-monitor/compare/v1.8.1...v1.8.2

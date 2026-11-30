@@ -18,6 +18,7 @@
 | [`ADR-001-plugin-system.md`](ADR-001-plugin-system.md) | 3.0.0 插件系统架构决策(已接受;进程内能力插件、双通道发现、窄写门面、五类能力) | 开发者 / 维护者 |
 | [`ADR-002-app-startup-lifecycle.md`](ADR-002-app-startup-lifecycle.md) | P1-9 生命周期门面重构决策(已接受;参数化 start、准原子 reconfigure、并发守卫,拆两个 PR) | 开发者 / 维护者 |
 | [`PLUGIN-DEVELOPMENT.md`](PLUGIN-DEVELOPMENT.md) | 3.0.0 插件系统用户与作者指南:安装 / 启用 / 配置 / 五类能力 / 生命周期 / 限制 / 门禁 | 使用者 / 插件作者 |
+| [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md) | 3.0.1 插件源协议:index.json 格式、HTTPS zip 包、SHA256/zip-slip 防护、设置页与 CLI 操作 | 使用者 / 插件发布者 |
 | [`../examples/README.md`](../examples/README.md) | 插件示例两个最小可运行形态(本地目录插件、CLI 命令 provider),由 CI 真实加载验证 | 插件作者 |
 
 ## 历史文档(`history/`)

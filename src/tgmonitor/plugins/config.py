@@ -20,6 +20,22 @@ import os
 from pathlib import Path
 from typing import Any
 
+
+def parse_config_value(raw: str) -> object:
+    """KV 值文本 → 配置值：合法 JSON 字面量保类型，否则原样字符串。
+
+    UI 表格与 CLI `plugin config set` 共用同一语义 —— 插件配置无 schema，
+    `true` / `42` / `[1,2]` 必须按 JSON 还原类型，普通文本保持字符串。
+    空串保留为空字符串（插件常把它当"未设置"）。
+    """
+    if raw == "":
+        return ""
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+
+
 log = logging.getLogger(__name__)
 
 ENABLED_FILE = "enabled.json"

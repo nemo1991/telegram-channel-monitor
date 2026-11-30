@@ -221,6 +221,13 @@ jobs:
               "test_ui_getter_failure_marks_failed_without_exporter_residue",
               "test_plugin_api_methods_allowlist",
               "test_plugin_context_fields_allowlist",
+              # 3.0.1 插件源协议守护：拒绝 zip-slip / 符号链接 / 哈希不符，
+              # 安装回滚 + CLI 内置命令注册表同步。
+              "test_install_rejects_zip_slip",
+              "test_install_rejects_symlink",
+              "test_install_rejects_sha256_mismatch",
+              "test_install_rolls_back_existing_version",
+              "test_plugin_command_registered_everywhere",
               "test_plugins_does_not_import_qt_or_qasync",
               "test_cli_does_not_import_qt_or_qasync",
               "test_public_methods_allowlist",
