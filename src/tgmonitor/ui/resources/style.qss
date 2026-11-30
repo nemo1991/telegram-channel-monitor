@@ -409,8 +409,12 @@ QGroupBox#dashPanel::title {
 /* v2.0.7 FR-05:设置页各分组标题归位卡片内左上(大盘 dashPanel 同款)。
  * 专属 objectName 命中,全局 QGroupBox 的 margin-top:14px 规则不动。
  * 内容顶部留白由 form_section 的 layout margin(40px)提供,这里 padding 归零。 */
+/* 3.0.1:插件管理页签同属设置分组,必须一起命中 —— 否则回落到全局
+ * QGroupBox 的 margin-top:14px + ::title origin:margin,标题会骑到框外,
+ * 圆角也从 10px 掉到 8px。 */
 QGroupBox#settingsSection,
-QGroupBox#settingsChannelMonitorGroup {
+QGroupBox#settingsChannelMonitorGroup,
+QGroupBox#settingsPluginManagerGroup {
     background: #ffffff;
     border: 1px solid #e2e4e9;
     border-radius: 10px;
@@ -421,7 +425,8 @@ QGroupBox#settingsChannelMonitorGroup {
     color: #1a1a2e;
 }
 QGroupBox#settingsSection::title,
-QGroupBox#settingsChannelMonitorGroup::title {
+QGroupBox#settingsChannelMonitorGroup::title,
+QGroupBox#settingsPluginManagerGroup::title {
     subcontrol-origin: padding;
     subcontrol-position: top left;
     top: 10px;
@@ -430,6 +435,39 @@ QGroupBox#settingsChannelMonitorGroup::title {
     color: {accent};
     font-size: 14px;
     font-weight: 700;
+}
+
+/* 3.0.1 插件管理页 — 全局样式表此前没有任何 QTabWidget 规则,该唯一
+ * 实例落回 Qt 默认样式:方角页签 + 带边框的直角面板。pane 保留圆角外框,
+ * 但用负 margin 让选中页签与顶边框重叠 1px:外框在、页签与内容无缝接壤,
+ * 不会出现「页签下方一条横线 + 空白缝隙」。 */
+QTabWidget#pluginManagerTabs {
+    border: none;
+    background: transparent;
+}
+QTabWidget#pluginManagerTabs::pane {
+    border: 1px solid #e2e4e9;
+    border-radius: 8px;
+    background: #ffffff;
+    margin-top: -1px;
+}
+QTabWidget#pluginManagerTabs > QTabBar::tab {
+    background: #f5f6fa;
+    border: 1px solid #e2e4e9;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 6px 14px;
+    margin-right: 2px;
+    color: #5a5d64;
+    font-size: 13px;
+}
+QTabWidget#pluginManagerTabs > QTabBar::tab:selected {
+    background: #ffffff;
+    color: {accent};
+    font-weight: 600;
+    /* 下沉 1px 盖住 pane 顶边框,与面板白底连成一体。 */
+    margin-bottom: -1px;
 }
 
 /* ===== 列表 ===== */
@@ -505,6 +543,15 @@ QTableWidget#statsTable QHeaderView::section:first {
     border-top-left-radius: 6px;
 }
 QTableWidget#statsTable QHeaderView::section:last {
+    border-top-right-radius: 6px;
+}
+/* 3.0.1 插件管理的两张表同样被全局表头的方角盖住顶部圆角。 */
+QTableWidget#pluginManagerConfigTable QHeaderView::section:first,
+QTableWidget#pluginRemoteTable QHeaderView::section:first {
+    border-top-left-radius: 6px;
+}
+QTableWidget#pluginManagerConfigTable QHeaderView::section:last,
+QTableWidget#pluginRemoteTable QHeaderView::section:last {
     border-top-right-radius: 6px;
 }
 

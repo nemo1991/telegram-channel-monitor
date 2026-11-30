@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from PySide6.QtWidgets import QDialog, QGroupBox, QWidget
+from PySide6.QtWidgets import QGroupBox, QWidget
 
 from tests.fixtures._real_window import build_real_main_window
 from tgmonitor.core.config import Settings
@@ -64,32 +64,37 @@ def _boot(host: PluginHost, services, *, enabled: frozenset[str] = frozenset()) 
 # ---------- 设置页入口 ----------
 
 
-def test_settings_page_has_plugin_manager_button(qapp, qloop, tmp_path) -> None:
-    """设置页账户分组内有「插件管理」按钮,不新增 QGroupBox。"""
+def test_settings_page_has_plugin_manager_tab(qapp, qloop, tmp_path) -> None:
+    """3.0.1:插件管理是设置页第 8 个独立页签(不再是账户组按钮)。"""
     win = build_real_main_window(qloop, tmp_path)
-    btn = win.settings_page.findChild(QWidget, "settingsPluginManagerBtn")
-    assert btn is not None
-    assert len(win.settings_page.findChildren(QGroupBox)) == 7
+    page = win.settings_page.findChild(QWidget, "pluginManagerPage")
+    assert page is not None
+    assert len(win.settings_page.findChildren(QGroupBox)) == 8
+    titles = [win.settings_page.nav_list.item(i).text() for i in range(8)]
+    assert "插件管理" in titles
     win.close()
 
 
-def test_plugin_manager_button_opens_dialog(qapp, qloop, tmp_path, monkeypatch) -> None:
-    """点按钮 → 打开对话框(exec 替换成 no-op,避免阻塞)。"""
+def test_plugin_manager_tab_has_sources_subtab(qapp, qloop, tmp_path, monkeypatch) -> None:
+    """插件管理页含「已安装插件 / 插件源」两个子页,源页可添加 HTTPS 源。"""
+    from tgmonitor.ui.widgets.plugin_manager_page import PluginManagerPage
+
+    # 注入临时 host，避免写真实 user_data_dir/plugins/sources.json。
+    local_host = PluginHost(tmp_path / "plugins")
+    monkeypatch.setattr("tgmonitor.plugins.host.PLUGIN_HOST", local_host)
     win = build_real_main_window(qloop, tmp_path)
-    opened: list[QDialog] = []
-
-    def fake_exec(self):
-        opened.append(self)
-        return 0
-
-    monkeypatch.setattr(
-        "tgmonitor.ui.widgets.plugin_manager_dialog.PluginManagerDialog.exec",
-        fake_exec,
-    )
-    win.settings_page.btn_plugin_manager.click()
-    assert len(opened) == 1
-    assert opened[0].windowTitle() == "插件管理"
-    opened[0].close()
+    page = win.settings_page.findChild(PluginManagerPage)
+    assert page is not None
+    assert page.plugin_manager_tabs.count() == 2
+    assert [page.plugin_manager_tabs.tabText(i) for i in range(2)] == [
+        "已安装插件",
+        "插件源",
+    ]
+    # 走真实 host API 添加源（UI 输入框 → 按钮）
+    page.source_name_edit.setText("测试源")
+    page.source_url_edit.setText("https://example.com/plugins")
+    page.plugin_source_add_btn.click()
+    assert ("测试源", "https://example.com/plugins") in local_host.sources()
     win.close()
 
 
