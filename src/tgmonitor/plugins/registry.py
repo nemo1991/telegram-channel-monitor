@@ -44,12 +44,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 from tgmonitor.plugins.config import _atomic_write_json, _read_json
 from tgmonitor.plugins.manifest import PLUGIN_API_VERSION, PluginManifest, parse_version
+from tgmonitor.plugins.trust import SignatureError, parse_signature, verify_index_signature
 
 log = logging.getLogger(__name__)
 
 # ---- 协议常量 ----
 
-INDEX_SCHEMA = 1
+INDEX_SCHEMA = 2  # 当前支持的索引 schema（3.0.2 加入签名；schema 1 仍兼容读取）
+SUPPORTED_SCHEMAS = (1, 2)
 SOURCES_FILE = "sources.json"
 INSTALLED_FILE = "installed.json"
 DEFAULT_INDEX_NAME = "index.json"
@@ -160,10 +162,17 @@ class PluginIndex:
 
     name: str
     plugins: tuple[RemotePlugin, ...] = field(default_factory=tuple)
+    schema: int = INDEX_SCHEMA
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> PluginIndex:
-        """解析索引；任何条目不合法都整体拒绝（fail closed，避免列表缺项误导用户）。"""
+    def from_bytes(cls, data: bytes, *, require_signature: bool = False) -> PluginIndex:
+        """解析索引；任何条目不合法都整体拒绝（fail closed，避免列表缺项误导用户）。
+
+        schema 2（3.0.2）：必须带合法 `signature`，用编译进宿主的公钥验签通过
+        才信任其中的 hash。schema 1（3.0.1 兼容）：旧的无签名格式，仅当调用方
+        不要求签名时接受 —— `require_signature=True` 时收到 schema 1 视为**降级
+        攻击**并拒绝（内置官方源在阶段 B 会固定该标志）。
+        """
         if len(data) > MAX_INDEX_BYTES:
             raise RegistryValidationError(f"索引超过 {MAX_INDEX_BYTES} 字节上限")
         try:
@@ -172,9 +181,22 @@ class PluginIndex:
             raise RegistryValidationError("索引不是合法 UTF-8 JSON") from exc
         if not isinstance(payload, dict):
             raise RegistryValidationError("索引根节点必须是对象")
-        if payload.get("schema") != INDEX_SCHEMA:
+        schema = payload.get("schema")
+        if schema not in SUPPORTED_SCHEMAS:
             raise RegistryValidationError(
-                f"索引 schema 不支持: {payload.get('schema')!r}（需要 {INDEX_SCHEMA}）"
+                f"索引 schema 不支持: {schema!r}（支持 {SUPPORTED_SCHEMAS}）"
+            )
+        if schema == 2:
+            signature = parse_signature(payload)
+            if signature is None:
+                raise RegistryValidationError("schema 2 索引必须带 signature 字段")
+            try:
+                verify_index_signature(data, signature)
+            except SignatureError as exc:
+                raise RegistryValidationError(f"索引验签失败: {exc}") from exc
+        elif require_signature:
+            raise RegistryValidationError(
+                "该源要求签名，但收到无签名的 schema 1 索引（疑似降级攻击）"
             )
         raw_plugins = payload.get("plugins", [])
         if not isinstance(raw_plugins, list):
@@ -183,7 +205,7 @@ class PluginIndex:
         ids = [p.id for p in plugins]
         if len(ids) != len(set(ids)):
             raise RegistryValidationError("索引中存在重复插件 id")
-        return cls(name=str(payload.get("name", "")), plugins=plugins)
+        return cls(name=str(payload.get("name", "")), plugins=plugins, schema=schema)
 
 
 @dataclass(frozen=True)
@@ -375,14 +397,19 @@ def write_installed(plugins_dir: Path, installed: dict[str, InstalledPlugin]) ->
 # ---- 索引抓取 ----
 
 
-async def fetch_source(source: PluginSource, *, getter: HttpGet | None = None) -> SourceFetchResult:
+async def fetch_source(
+    source: PluginSource,
+    *,
+    getter: HttpGet | None = None,
+    require_signature: bool = False,
+) -> SourceFetchResult:
     """抓取单个源的索引。失败只落在该结果的 `error` 上，不抛给调用方。"""
     try:
         if getter is None:
             data = await _http_get_async(source.index_url, max_bytes=MAX_INDEX_BYTES)
         else:
             data = await asyncio.to_thread(getter, source.index_url, FETCH_TIMEOUT, MAX_INDEX_BYTES)
-        index = PluginIndex.from_bytes(data)
+        index = PluginIndex.from_bytes(data, require_signature=require_signature)
     except Exception as exc:  # noqa: BLE001 - 单个源的任意失败都必须降级，不阻断其它源
         log.warning("插件源 %s 索引抓取失败: %s", source.name, exc)
         return SourceFetchResult(source=source, error=str(exc))
@@ -390,12 +417,14 @@ async def fetch_source(source: PluginSource, *, getter: HttpGet | None = None) -
 
 
 async def fetch_all_sources(
-    plugins_dir: Path, *, getter: HttpGet | None = None
+    plugins_dir: Path, *, getter: HttpGet | None = None, require_signature: bool = False
 ) -> tuple[SourceFetchResult, ...]:
     """串行抓取全部源（源数量小，串行避免对目标站点的并发冲击）。"""
     results: list[SourceFetchResult] = []
     for source in read_sources(plugins_dir):
-        results.append(await fetch_source(source, getter=getter))
+        results.append(
+            await fetch_source(source, getter=getter, require_signature=require_signature)
+        )
     return tuple(results)
 
 
@@ -630,7 +659,7 @@ def index_to_dict(index: PluginIndex) -> dict[str, Any]:
     """给 CLI --json / UI 呈现用的轻量 dict。"""
     return {
         "name": index.name,
-        "schema": INDEX_SCHEMA,
+        "schema": index.schema,
         "plugins": [
             {
                 "id": p.id,

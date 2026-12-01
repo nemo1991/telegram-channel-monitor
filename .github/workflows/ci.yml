@@ -227,6 +227,11 @@ jobs:
               "test_install_rejects_symlink",
               "test_install_rejects_sha256_mismatch",
               "test_install_rolls_back_existing_version",
+              # 3.0.2 阶段 A 索引验签守护：篡改/缺签名/降级攻击/未知 key_id 必须真跑过。
+              "test_schema2_signed_index_accepted",
+              "test_schema2_tampered_plugin_rejected",
+              "test_schema2_missing_signature_rejected",
+              "test_schema1_rejected_when_signature_required",
               "test_plugin_command_registered_everywhere",
               "test_plugins_does_not_import_qt_or_qasync",
               "test_cli_does_not_import_qt_or_qasync",

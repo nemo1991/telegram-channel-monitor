@@ -29,6 +29,9 @@ dependencies = [
     "platformdirs>=4.11.0",
     "aiosqlite>=0.22.1",
     "segno>=1.6",
+    # 插件源签名验证(3.0.2):Ed25519 验签官方 index.json;
+    # 此前是 moto(dev 组)的传递依赖,此处提升为运行时直接依赖。
+    "cryptography>=50.0",
 ]
 
 [project.optional-dependencies]

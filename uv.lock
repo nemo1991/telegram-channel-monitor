@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.13.*"
 
 [[package]]
@@ -1378,6 +1378,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
     { name = "cryptg" },
+    { name = "cryptography" },
     { name = "jinja2" },
     { name = "platformdirs" },
     { name = "pydantic-settings" },
@@ -1421,6 +1422,7 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "asyncpg", marker = "extra == 'postgres'", specifier = ">=0.29" },
     { name = "cryptg", specifier = ">=0.6.1" },
+    { name = "cryptography", specifier = ">=50.0" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "platformdirs", specifier = ">=4.11.0" },
     { name = "pydantic-settings", specifier = ">=2.2" },

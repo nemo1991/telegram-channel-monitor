@@ -55,9 +55,16 @@ for src_dir, dest in _DATA_DIRS:
 # PyInstaller 静态分析只能看到 `import aioboto3`,漏掉全部子模块 → 打包产物
 # 运行时 `no module named aioboto3.s3`(v1.0.18 Windows 产物报错)。collect_submodules
 # 把 aioboto3 / aiobotocore(client 类同样运行时才构造)整包收集,彻底兜底。
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 
 hiddenimports = collect_submodules("aioboto3") + collect_submodules("aiobotocore")
+
+# cryptography(3.0.2 插件索引验签):Rust 扩展 `cryptography.hazmat.bindings._rust`
+# 是运行时 import 的 .so,PyInstaller 静态分析可能漏收,导致 frozen 产物启动即
+# `ImportError: cannot import name _rust`。collect_submodules + collect_dynamic_libs
+# 双保险,三平台(macOS .dylib / Linux .so / Windows .pyd)都覆盖。
+hiddenimports += collect_submodules("cryptography")
+binaries = collect_dynamic_libs("cryptography")
 
 # App icon:macOS BUNDLE 只接受 .icns,我们目前只有 .svg(Pillow 也转不了)。
 # v1.0.0 release 不强求 app icon — 用 None 让 PyInstaller fallback 到系统默认
@@ -69,7 +76,7 @@ ICON = None
 a = Analysis(
     ["src/tgmonitor/__main__.py"],
     pathex=["src"],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
