@@ -19,6 +19,8 @@
 | [`ADR-002-app-startup-lifecycle.md`](ADR-002-app-startup-lifecycle.md) | P1-9 生命周期门面重构决策(已接受;参数化 start、准原子 reconfigure、并发守卫,拆两个 PR) | 开发者 / 维护者 |
 | [`PLUGIN-DEVELOPMENT.md`](PLUGIN-DEVELOPMENT.md) | 3.0.0 插件系统用户与作者指南:安装 / 启用 / 配置 / 五类能力 / 生命周期 / 限制 / 门禁 | 使用者 / 插件作者 |
 | [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md) | 3.0.1 插件源协议:index.json 格式、HTTPS zip 包、SHA256/zip-slip 防护、设置页与 CLI 操作 | 使用者 / 插件发布者 |
+| [`PLUGIN-REGISTRY-PLAN-3.0.2.md`](PLUGIN-REGISTRY-PLAN-3.0.2.md) | 3.0.2 规划(**Proposed,未实施**):插件系统现状审视、问题清单、在线发布平台(签名+GitHub Actions+Cloudflare)方案与分阶段计划 | 维护者 / 架构 |
+| [`PLUGIN-REGISTRY-SETUP.md`](PLUGIN-REGISTRY-SETUP.md) | 发布平台维护者准备清单与操作指南:域名、Ed25519 密钥、Cloudflare、GitHub Secret/Environment,含自检清单 | 维护者 |
 | [`../examples/README.md`](../examples/README.md) | 插件示例两个最小可运行形态(本地目录插件、CLI 命令 provider),由 CI 真实加载验证 | 插件作者 |
 
 ## 历史文档(`history/`)
