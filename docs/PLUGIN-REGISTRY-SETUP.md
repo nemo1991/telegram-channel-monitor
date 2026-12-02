@@ -4,7 +4,9 @@
 > 本文件只列**需要你（维护者）人工准备**的事项——账号、密钥、域名、GitHub 配置。
 > 代码与流水线由后续阶段 A~E 实现，不在本清单内。
 >
-> 状态：**待执行**。全部完成并自检通过后，即可进入阶段 A。
+> 状态：**准备步骤已完成**（域名 `tgmon-plugins.tiarea.cn`、key_id `tgmon-2026-12`、
+> 公钥已编译进宿主、Cloudflare/GitHub 配置见第六/七节自检）。规划阶段 A~D 的代码
+> 已落地；本清单保留为**日后轮换密钥 / 迁移环境时的操作手册**。
 
 ---
 
@@ -190,21 +192,13 @@ CI 里的签名与部署在 Actions 完成,你本地**不需要**装 `cryptograp
 
 ---
 
-## 六、一个技术前提提醒(需你知悉,由我实施)
+## 六、技术前提(已落实)
 
-`cryptography` 当前**只是 dev 组 `moto` 的传递依赖**,不在 `[project].dependencies`,
-`tgmonitor.spec` 也没有它的打包收集配置。宿主若用它验签,阶段 A 需要:
+`cryptography` 已从 `moto` 的传递依赖提升为**直接运行时依赖**(`>=50.0`),
+`tgmonitor.spec` 已收集其子模块(含 `_rust` 扩展),三平台打包由 CI `build.yml`
+验证。这打破了 3.0.1「零新增依赖」的约束,换来 P0 级的来源认证能力。
 
-1. 把它提升为**直接运行时依赖**(`uv add cryptography` + `uv lock`);
-2. 验证 PyInstaller 三平台打包——`cryptography` 含 Rust 编译的扩展,PyInstaller 有已知的
-   动态库收集问题,可能要在 spec 里加 `collect_dynamic_libs("cryptography")` 之类的处理,
-   并做三平台 smoke test(项目 `build.yml` 已有三平台矩阵,可复用)。
-
-这会让 3.0.1「零新增依赖」的约束在 3.0.2 被打破,但换来的是 P0 级的来源认证能力。
-**请确认接受这个依赖增量**;若你倾向零新增运行时依赖,替代方案(纯 Python Ed25519
-实现)也需要同等的安全审计,不会更省事。
-
-- [ ] 已知悉并接受 `cryptography` 成为运行时依赖
+- [x] `cryptography` 已提升为运行时依赖并完成三平台打包验证
 
 ---
 

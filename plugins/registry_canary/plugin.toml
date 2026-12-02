@@ -1,0 +1,6 @@
+id = "registry_canary"
+name = "发布链路金丝雀"
+version = "1.0.0"
+min_app_version = "3.0.0"
+capabilities = ["events"]
+description = "验证官方源签名索引→下载→验哈希→安装→发现全链路的最小插件"
