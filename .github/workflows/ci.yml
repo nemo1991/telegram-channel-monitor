@@ -232,6 +232,10 @@ jobs:
               "test_schema2_tampered_plugin_rejected",
               "test_schema2_missing_signature_rejected",
               "test_schema1_rejected_when_signature_required",
+              # 3.0.2 阶段 B 来源身份守护：多源同 id 禁止静默取先者、显式选源才安装。
+              "test_multi_source_same_id_rejected",
+              "test_host_install_conflict_requires_explicit_source",
+              "test_ui_remote_table_shows_signing_status",
               "test_plugin_command_registered_everywhere",
               "test_plugins_does_not_import_qt_or_qasync",
               "test_cli_does_not_import_qt_or_qasync",

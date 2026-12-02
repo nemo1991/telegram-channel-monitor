@@ -43,13 +43,18 @@ from tgmonitor.plugins.config import (
 from tgmonitor.plugins.loader import DiscoveredPlugin, discover_all
 from tgmonitor.plugins.manifest import PLUGIN_API_VERSION, PluginManifest
 from tgmonitor.plugins.registry import (
+    PluginSource,
+    RegistryConflictError,
     RegistryError,
+    RemotePlugin,
     SourceFetchResult,
     fetch_all_sources,
     find_remote,
+    find_remote_in,
     install_plugin,
     read_installed,
     read_sources,
+    source_conflicts,
     uninstall_plugin,
 )
 from tgmonitor.plugins.schedule import JobSnapshot, SchedulerView, TaskTable
@@ -565,6 +570,54 @@ class PluginHost:
         """`{plugin_id: version}` — 已安装插件的版本(用于更新提示)。"""
         return {pid: rec.version for pid, rec in read_installed(self._plugins_dir).items()}
 
+    def source_conflicts(self) -> dict[str, tuple[str, ...]]:
+        """远端目录中多源同 id 的冲突 — UI / CLI 据此提示「必须显式选源」。"""
+        return source_conflicts(self._remote_results)
+
+    def installed_provenance(self) -> dict[str, tuple[str, str, str | None]]:
+        """`{id: (publisher, source_url, signer_key_id)}` — 已装插件的来源身份快照。
+
+        来自 `installed.json`，删源后仍可读（P0-2「来源不可追溯」的修复）。
+        """
+        return {
+            pid: (rec.publisher, rec.source_url, rec.signer_key_id)
+            for pid, rec in read_installed(self._plugins_dir).items()
+        }
+
+    async def _resolve_remote(
+        self,
+        plugin_id: str,
+        *,
+        source_name: str | None,
+        getter,
+    ) -> tuple[PluginSource, RemotePlugin, SourceFetchResult] | None:
+        """解析插件来源；冲突时拒绝静默取先者，必须显式指定源。"""
+
+        def lookup() -> tuple[PluginSource, RemotePlugin] | None:
+            if source_name is not None:
+                return find_remote_in(self._remote_results, plugin_id, source_name)
+            try:
+                return find_remote(self._remote_results, plugin_id)
+            except RegistryConflictError as exc:
+                # 攻击面闸门：绝不因「先出现的源」而静默安装未指定的那个。
+                log.warning("插件 %s 来源冲突,拒绝安装: %s", plugin_id, exc)
+                return None
+
+        found = lookup()
+        # 缓存为空（CLI 单次命令）或显式指定源但缓存里没命中时，现场抓一次。
+        if found is None and (source_name is not None or not self._remote_results):
+            await self.fetch_remote(getter=getter)
+            found = lookup()
+        if found is None:
+            log.warning("插件 %s 不在任何可解析的源中,无法安装", plugin_id)
+            return None
+        source, remote = found
+        result = next((r for r in self._remote_results if r.source.name == source.name), None)
+        if result is None:
+            log.warning("插件 %s 的来源 %s 无抓取结果", plugin_id, source.name)
+            return None
+        return source, remote, result
+
     async def install(
         self,
         plugin_id: str,
@@ -576,28 +629,14 @@ class PluginHost:
 
         安装后不自动启用(发现 ≠ 启用的既有契约不变);调用方需要用户确认后
         再 `enable(plugin_id)`。失败一律只记日志 + 返回 False,不破坏已装版本。
-        `source_name` 用于多源同 id 时指定来源;省略则取首个含该 id 的源。
+
+        **多源同 id 拒绝静默选择**：未指定 `source_name` 且存在冲突时返回 False,
+        调用方必须让用户显式选源（CLI `--source` / UI 选中来源行）。
         """
-        found = find_remote(self._remote_results, plugin_id)
-        if found is None:
-            # 缓存为空时现场抓一次 —— CLI 单次命令通常没预先 fetch。
-            await self.fetch_remote(getter=getter)
-            found = find_remote(self._remote_results, plugin_id)
-        if found is None:
-            log.warning("插件 %s 不在任何源中,无法安装", plugin_id)
+        resolved = await self._resolve_remote(plugin_id, source_name=source_name, getter=getter)
+        if resolved is None:
             return False
-        source, remote = found
-        if source_name is not None and source.name != source_name:
-            candidates = [
-                (result.source, p)
-                for result in self._remote_results
-                for p in result.plugins
-                if p.id == plugin_id and result.source.name == source_name
-            ]
-            if not candidates:
-                log.warning("源 %s 中没有插件 %s", source_name, plugin_id)
-                return False
-            source, remote = candidates[0]
+        source, remote, result = resolved
 
         try:
             await install_plugin(
@@ -606,6 +645,8 @@ class PluginHost:
                 source.name,
                 api_version=self._api_version,
                 getter=getter,
+                source_url=source.url,
+                signer_key_id=result.signer_key_id,
             )
         except RegistryError as exc:
             log.warning("插件 %s 安装失败: %s", plugin_id, exc)

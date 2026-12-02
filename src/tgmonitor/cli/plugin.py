@@ -60,6 +60,7 @@ def _json_flag(args: argparse.Namespace) -> bool:
 
 def _remote_rows(host: PluginHost) -> list[dict[str, Any]]:
     installed = host.installed_versions()
+    conflicts = host.source_conflicts()
     rows: list[dict[str, Any]] = []
     for result in host.remote_results():
         for plugin in result.plugins:
@@ -70,6 +71,13 @@ def _remote_rows(host: PluginHost) -> list[dict[str, Any]]:
                 "source": result.source.name,
                 "description": plugin.description,
                 "installed_version": installed.get(plugin.id),
+                # 身份分两层：publisher 是索引声明（可伪造），signer_key_id 是
+                # 验签通过后的密码学证明，不可混为一谈。
+                "publisher": plugin.publisher,
+                "signer_key_id": result.signer_key_id,
+                "verified": result.verified,
+                "source_url": result.source.url,
+                "conflict_sources": conflicts.get(plugin.id, ()),
             }
             if plugin.id in installed:
                 row["update_available"] = update_available(
@@ -131,6 +139,9 @@ async def _show_remote(args: argparse.Namespace, host: PluginHost, _getter: Any)
         as_json=_json_flag(args),
         text_rows=[
             f"{r['id']}\t{r['name']}\t{r['version']}\t{r['source']}"
+            + f"\t{r.get('publisher') or '-'}"
+            + (f"\t已验证:{r['signer_key_id']}" if r.get("verified") else "\t未验证")
+            + ("\t同名冲突" if r.get("conflict_sources") else "")
             + ("\t可更新" if r.get("update_available") else "")
             + (f"\t错误: {r['error']}" if r.get("error") else "")
             for r in rows
@@ -212,9 +223,15 @@ async def _install(args: argparse.Namespace, host: PluginHost, getter: Any) -> N
     from tgmonitor.cli._common import CliError
 
     _require_yes(args, "install")
-    ok = await host.install(
-        args.plugin_id, source_name=getattr(args, "source", None), getter=getter
-    )
+    source_name = getattr(args, "source", None)
+    if source_name is None:
+        conflicts = host.source_conflicts()
+        if args.plugin_id in conflicts:
+            raise CliError(
+                f"插件 {args.plugin_id} 被多个源声明: {', '.join(conflicts[args.plugin_id])}；"
+                "必须显式指定来源，例如 --source <源名>"
+            )
+    ok = await host.install(args.plugin_id, source_name=source_name, getter=getter)
     if not ok:
         raise CliError("安装失败: 插件不在源中 / 校验未通过,详见日志")
     _emit(

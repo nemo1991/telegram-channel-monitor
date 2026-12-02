@@ -111,6 +111,20 @@ schema 1 的 `artifact.sha256` 与 zip 来自同一个源，只能保证「下�
 > 编译进 `TRUSTED_KEYS`，带签名的 schema 2 索引会正常验签。密钥轮换时新增一对
 > key_id 与公钥即可，无需改其它代码。
 
+### 来源身份与多源冲突（3.0.2 阶段 B）
+
+索引顶层与插件条目都可带可选的 `publisher` 字段（源声明的发布者名）。它**只是
+声明值，未经密码学证明**；真正的身份证据是承载该索引的源验签通过后得到的
+`signer_key_id`。UI / CLI 把两者分开呈现——显示「发布者 X」绝不等于「已验证」。
+
+- **多源同 id 一律报错**：同一 id 被两个及以上源声明时，`find_remote` 抛
+  `RegistryConflictError`，宿主拒绝安装。「先出现的源优先」已废弃：攻击者把
+  恶意源排在官方源前面即可静默投毒的入口被堵死。
+- **显式选源是唯一解析路径**：CLI `plugin install <id> --source <源名>`；GUI
+  在「插件源」页选中具体来源行再安装。`installed.json` 同时写入 `publisher` /
+  `source_url` / `signer_key_id` 快照，删源后仍可追溯。
+- **第三方未签名源**：`verified=false`，UI 标「未验证」，不阻止安装但明确提示风险。
+
 ## 3. 插件包（zip）
 
 zip 内必须含 `plugin.py` + `plugin.toml`，支持两种布局：

@@ -89,6 +89,19 @@ class InstallError(RegistryError):
     """安装 / 卸载过程失败。"""
 
 
+class RegistryConflictError(RegistryError):
+    """同一插件 id 被多个源声明 — 拒绝「先到先得」的静默选择（防抢注 / 投毒）。
+
+    攻击者只需把自己的源排在官方源前面，旧版 `find_remote` 就会静默装到恶意包。
+    冲突时唯一允许的解析路径是调用方**显式指定源**（CLI `--source` / UI 选中行）。
+    """
+
+    def __init__(self, plugin_id: str, sources: tuple[str, ...]) -> None:
+        self.plugin_id = plugin_id
+        self.sources = sources
+        super().__init__(f"插件 {plugin_id} 被多个源声明: {', '.join(sources)}；请显式指定来源")
+
+
 # ---- 数据模型 ----
 
 
@@ -131,6 +144,10 @@ class RemotePlugin:
     description: str = ""
     min_app_version: str = "3.0.0"
     capabilities: tuple[str, ...] = field(default_factory=tuple)
+    # 发布者身份（schema 2 可选字段）。注意：这是索引里的**声明值**，未经签名
+    # 证明；真正的身份证据是承载该索引的源验签结果 `signer_key_id`（见
+    # `SourceFetchResult`）。两者在 UI 必须分开呈现，不能把 publisher 当成认证。
+    publisher: str = ""
 
     @classmethod
     def from_dict(cls, data: object) -> RemotePlugin:
@@ -153,6 +170,7 @@ class RemotePlugin:
             description=str(data.get("description", "")),
             min_app_version=str(data.get("min_app_version", "3.0.0")),
             capabilities=tuple(caps),
+            publisher=str(data.get("publisher", "")).strip(),
         )
 
 
@@ -163,6 +181,10 @@ class PluginIndex:
     name: str
     plugins: tuple[RemotePlugin, ...] = field(default_factory=tuple)
     schema: int = INDEX_SCHEMA
+    # 源发布者声明（schema 2 可选；未签名源不可信，仅作展示）。
+    publisher: str = ""
+    # 验签通过后的 key_id — 这是**密码学证明的身份**；None = 未签名 / 未验证。
+    signer_key_id: str | None = None
 
     @classmethod
     def from_bytes(cls, data: bytes, *, require_signature: bool = False) -> PluginIndex:
@@ -186,6 +208,7 @@ class PluginIndex:
             raise RegistryValidationError(
                 f"索引 schema 不支持: {schema!r}（支持 {SUPPORTED_SCHEMAS}）"
             )
+        signer_key_id: str | None = None
         if schema == 2:
             signature = parse_signature(payload)
             if signature is None:
@@ -194,6 +217,9 @@ class PluginIndex:
                 verify_index_signature(data, signature)
             except SignatureError as exc:
                 raise RegistryValidationError(f"索引验签失败: {exc}") from exc
+            # 验签通过后才记录签名者身份 —— 未通过时整个索引已被拒绝，
+            # 不会把攻击者自报的 key_id 传播到 UI。
+            signer_key_id = signature["key_id"]
         elif require_signature:
             raise RegistryValidationError(
                 "该源要求签名，但收到无签名的 schema 1 索引（疑似降级攻击）"
@@ -205,7 +231,13 @@ class PluginIndex:
         ids = [p.id for p in plugins]
         if len(ids) != len(set(ids)):
             raise RegistryValidationError("索引中存在重复插件 id")
-        return cls(name=str(payload.get("name", "")), plugins=plugins, schema=schema)
+        return cls(
+            name=str(payload.get("name", "")),
+            plugins=plugins,
+            schema=schema,
+            publisher=str(payload.get("publisher", "")).strip(),
+            signer_key_id=signer_key_id,
+        )
 
 
 @dataclass(frozen=True)
@@ -248,6 +280,10 @@ class InstalledPlugin:
     source: str
     artifact_url: str = ""
     sha256: str = ""
+    # 来源身份快照 — 删源后仍可追溯「这个插件当初是谁发布的、从哪装的」。
+    publisher: str = ""
+    source_url: str = ""
+    signer_key_id: str | None = None
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -256,6 +292,9 @@ class InstalledPlugin:
             "source": self.source,
             "artifact_url": self.artifact_url,
             "sha256": self.sha256,
+            "publisher": self.publisher,
+            "source_url": self.source_url,
+            "signer_key_id": self.signer_key_id or "",
         }
 
 
@@ -266,6 +305,14 @@ class SourceFetchResult:
     source: PluginSource
     plugins: tuple[RemotePlugin, ...] = ()
     error: str | None = None
+    # 索引声明的发布者（未验证）+ 验签通过的 key_id（已验证身份）。
+    publisher: str = ""
+    signer_key_id: str | None = None
+
+    @property
+    def verified(self) -> bool:
+        """该源索引是否通过宿主内置公钥验签（未签名源为 False）。"""
+        return self.signer_key_id is not None
 
 
 # ---- URL / 读取 ----
@@ -382,6 +429,9 @@ def read_installed(plugins_dir: Path) -> dict[str, InstalledPlugin]:
             source=str(value.get("source", "")),
             artifact_url=str(value.get("artifact_url", "")),
             sha256=str(value.get("sha256", "")),
+            publisher=str(value.get("publisher", "")),
+            source_url=str(value.get("source_url", "")),
+            signer_key_id=str(value.get("signer_key_id", "")) or None,
         )
     return result
 
@@ -413,7 +463,12 @@ async def fetch_source(
     except Exception as exc:  # noqa: BLE001 - 单个源的任意失败都必须降级，不阻断其它源
         log.warning("插件源 %s 索引抓取失败: %s", source.name, exc)
         return SourceFetchResult(source=source, error=str(exc))
-    return SourceFetchResult(source=source, plugins=index.plugins)
+    return SourceFetchResult(
+        source=source,
+        plugins=index.plugins,
+        publisher=index.publisher,
+        signer_key_id=index.signer_key_id,
+    )
 
 
 async def fetch_all_sources(
@@ -554,6 +609,8 @@ async def install_plugin(
     *,
     api_version: str = PLUGIN_API_VERSION,
     getter: HttpGet | None = None,
+    source_url: str = "",
+    signer_key_id: str | None = None,
 ) -> Path:
     """下载 → 校验 → 安全解压 → 原子替换 → 写安装记录。
 
@@ -574,11 +631,27 @@ async def install_plugin(
 
     # 落盘（解压 / 原子替换 / 写记录）全在线程里做：
     # zip 解压是 CPU+IO 混合且可能到 50MB，阻塞 GUI 的 qasync 主循环会卡 UI。
-    target = await asyncio.to_thread(_install_bytes, plugins_dir, data, remote, source_name)
+    target = await asyncio.to_thread(
+        _install_bytes,
+        plugins_dir,
+        data,
+        remote,
+        source_name,
+        source_url=source_url,
+        signer_key_id=signer_key_id,
+    )
     return target
 
 
-def _install_bytes(plugins_dir: Path, data: bytes, remote: RemotePlugin, source_name: str) -> Path:
+def _install_bytes(
+    plugins_dir: Path,
+    data: bytes,
+    remote: RemotePlugin,
+    source_name: str,
+    *,
+    source_url: str = "",
+    signer_key_id: str | None = None,
+) -> Path:
     """同步落盘：安全解压 → 原子替换 → 写安装记录（失败回滚）。"""
     plugins_dir.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".install-{remote.id}-", dir=str(plugins_dir)))
@@ -612,6 +685,9 @@ def _install_bytes(plugins_dir: Path, data: bytes, remote: RemotePlugin, source_
         source=source_name,
         artifact_url=remote.artifact.url,
         sha256=remote.artifact.sha256,
+        publisher=remote.publisher,
+        source_url=source_url,
+        signer_key_id=signer_key_id,
     )
     write_installed(plugins_dir, installed)
     return target
@@ -639,15 +715,56 @@ def uninstall_plugin(plugins_dir: Path, plugin_id: str) -> bool:
     return True
 
 
+def _all_remote_matches(
+    results: Sequence[SourceFetchResult], plugin_id: str
+) -> tuple[tuple[PluginSource, RemotePlugin], ...]:
+    """按 id 收集所有源的声明（不判冲突，供精确查找 / 冲突汇总复用）。"""
+    return tuple(
+        (result.source, plugin)
+        for result in results
+        for plugin in result.plugins
+        if plugin.id == plugin_id
+    )
+
+
 def find_remote(
     results: Sequence[SourceFetchResult], plugin_id: str
 ) -> tuple[PluginSource, RemotePlugin] | None:
-    """在已抓取的源结果里按 id 找插件（先出现的源优先）。"""
+    """按 id 找插件；**多源同 id 一律抛 `RegistryConflictError`**，不再静默取先者。
+
+    这是抢注 / 投毒的关键闸门：攻击者把自己的源排在官方源前面，旧实现会无声
+    装到恶意包。调用方要解析同 id 条目，必须改用 `find_remote_in` 显式指定源。
+    """
+    matches = _all_remote_matches(results, plugin_id)
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise RegistryConflictError(plugin_id, tuple(s.name for s, _ in matches))
+    return matches[0]
+
+
+def find_remote_in(
+    results: Sequence[SourceFetchResult], plugin_id: str, source_name: str
+) -> tuple[PluginSource, RemotePlugin] | None:
+    """在**指定源**里按 id 找插件 — 用户已显式选源时走这里，跳过冲突判定。
+
+    只在源名精确匹配时返回；同名源在 `read_sources` 已去重，不会歧义。
+    """
+    for source, plugin in _all_remote_matches(results, plugin_id):
+        if source.name == source_name:
+            return source, plugin
+    return None
+
+
+def source_conflicts(results: Sequence[SourceFetchResult]) -> dict[str, tuple[str, ...]]:
+    """汇总多源同 id 的冲突：`{plugin_id: (源名, ...)}`，供 UI / CLI 提示选源。"""
+    by_id: dict[str, list[str]] = {}
     for result in results:
         for plugin in result.plugins:
-            if plugin.id == plugin_id:
-                return result.source, plugin
-    return None
+            names = by_id.setdefault(plugin.id, [])
+            if result.source.name not in names:
+                names.append(result.source.name)
+    return {pid: tuple(names) for pid, names in by_id.items() if len(names) > 1}
 
 
 def update_available(installed: InstalledPlugin, remote: RemotePlugin) -> bool:
@@ -660,9 +777,12 @@ def index_to_dict(index: PluginIndex) -> dict[str, Any]:
     return {
         "name": index.name,
         "schema": index.schema,
+        "publisher": index.publisher,
+        "signer_key_id": index.signer_key_id,
         "plugins": [
             {
                 "id": p.id,
+                "publisher": p.publisher,
                 "name": p.name,
                 "version": p.version,
                 "description": p.description,
