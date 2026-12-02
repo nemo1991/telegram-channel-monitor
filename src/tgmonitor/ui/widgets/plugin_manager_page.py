@@ -202,6 +202,7 @@ class PluginManagerPage(QWidget):
         self.source_list.blockSignals(False)
 
         installed = self._host.installed_versions()
+        conflicts = self._host.source_conflicts()
         self.remote_table.blockSignals(True)
         self.remote_table.setRowCount(0)
         errors: list[str] = []
@@ -224,12 +225,37 @@ class PluginManagerPage(QWidget):
                     ):
                         version += " · 可更新"
                 self.remote_table.setItem(row, 2, QTableWidgetItem(version))
-                self.remote_table.setItem(row, 3, QTableWidgetItem(result.source.name))
+
+                # 身份分两层呈现：签名 key_id 是密码学证明，publisher 只是声明值。
+                # 二者不可混为一谈——显示「发布者 X」绝不等于「已验证」。
+                source_label = result.source.name
+                if result.signer_key_id:
+                    source_label += f" · {self.tr('已验证')}({result.signer_key_id})"
+                else:
+                    source_label += f" · {self.tr('未验证')}"
+                if remote.id in conflicts:
+                    source_label += f" · {self.tr('同名冲突')}"
+                source_item = QTableWidgetItem(source_label)
+                # 每行都带上来源名：安装时显式传回宿主，杜绝多源同 id 静默取先者。
+                source_item.setData(Qt.ItemDataRole.UserRole, result.source.name)
+                source_item.setToolTip(
+                    self.tr("源: {name}\nURL: {url}\n发布者声明: {pub}\n签名: {sig}").format(
+                        name=result.source.name,
+                        url=result.source.url,
+                        pub=result.publisher or self.tr("未声明"),
+                        sig=result.signer_key_id or self.tr("未验证（不要安装不明来源插件）"),
+                    )
+                )
+                self.remote_table.setItem(row, 3, source_item)
         self.remote_table.blockSignals(False)
 
         if errors:
             self.lbl_source_status.setText(
                 self.tr("部分源抓取失败: {errors}").format(errors="; ".join(errors))
+            )
+        elif conflicts:
+            self.lbl_source_status.setText(
+                self.tr("{n} 组插件同名(不同源),请选中具体来源行再安装").format(n=len(conflicts))
             )
         elif self._host.remote_results():
             self.lbl_source_status.setText(
@@ -262,6 +288,14 @@ class PluginManagerPage(QWidget):
     def _remote_id_at(self, row: int) -> str | None:
         item = self.remote_table.item(row, 1) if row >= 0 else None
         return item.text() if item is not None else None
+
+    def _remote_source_at(self, row: int) -> str | None:
+        """选中行的来源名 — 安装时必须显式传给宿主，冲突时由用户的选择定夺。"""
+        item = self.remote_table.item(row, 3) if row >= 0 else None
+        if item is None:
+            return None
+        data = item.data(Qt.ItemDataRole.UserRole)
+        return str(data) if data else None
 
     # ---- 源操作 ----
 
@@ -309,10 +343,13 @@ class PluginManagerPage(QWidget):
     def _on_install(self) -> None:
         row = self.remote_table.currentRow()
         pid = self._remote_id_at(row)
-        if pid is None:
+        source_name = self._remote_source_at(row)
+        if pid is None or source_name is None:
             return
         self.btn_install.setEnabled(False)
-        self.lbl_remote_hint.setText(self.tr("正在安装 {pid}…").format(pid=pid))
+        self.lbl_remote_hint.setText(
+            self.tr("正在从 {src} 安装 {pid}…").format(src=source_name, pid=pid)
+        )
 
         def _done(ok: bool) -> None:
             self.btn_install.setEnabled(True)
@@ -326,7 +363,7 @@ class PluginManagerPage(QWidget):
 
         run_coro(
             self._loop,
-            self._host.install(pid),
+            self._host.install(pid, source_name=source_name),
             on_success=_done,
             on_error=lambda exc: self.lbl_remote_hint.setText(
                 self.tr("安装失败: {err}").format(err=exc)

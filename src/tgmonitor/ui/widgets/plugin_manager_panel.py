@@ -210,6 +210,14 @@ class PluginManagerPanel(QWidget):
         )
         if m.description:
             meta += f"\n{m.description}"
+        # 来源身份来自 installed.json：删源后仍可追溯，且签名状态与声明分开展示。
+        publisher, source_url, signer = self._host.installed_provenance().get(pid, ("", "", None))
+        if publisher or signer or source_url:
+            identity = publisher or self.tr("未声明发布者")
+            identity += f" · {self.tr('已验证')}({signer})" if signer else f" · {self.tr('未验证')}"
+            meta += f"\n{self.tr('来源身份')}: {identity}"
+            if source_url and not signer:
+                meta += f"\n{source_url}"
         if rec.error:
             meta += f"\n{self.tr('错误')}: {rec.error}"
         self.lbl_meta.setText(meta)
