@@ -37,7 +37,8 @@ bootstrap 时已激活的宿主单例。
 ## 2. 源索引格式（`index.json`）
 
 一个源 = 一个 HTTPS URL（例如 `https://example.com/plugins`），宿主自动拼接
-`/index.json`。索引 schema 为 `1`：
+`/index.json`。索引 schema 支持 `1`（3.0.1 旧格式）与 `2`（3.0.2 签名格式，
+见本节末「schema 2 签名」）。下面是 schema 1（无签名，向后兼容）：
 
 ```json
 {
@@ -72,6 +73,43 @@ bootstrap 时已激活的宿主单例。
 - 任何条目不合法 → **整个索引拒绝**（fail closed），避免列表缺项让用户误判。
 - `min_app_version` 与插件包内的 `plugin.toml` 双重门禁；索引声明所需的宿主
   版本高于当前 `PLUGIN_API_VERSION` 时直接拒绝安装。
+
+### schema 2 签名（3.0.2 阶段 A）
+
+schema 1 的 `artifact.sha256` 与 zip 来自同一个源，只能保证「下载内容与索引声明
+一致」，无法证明「索引本身可信」。schema 2 增加 Ed25519 签名建立信任根：
+**公钥 → 索引 → hash → zip → 代码**。
+
+```json
+{
+  "schema": 2,
+  "name": "官方插件源",
+  "plugins": [ /* 与 schema 1 相同的条目 */ ],
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "tgmon-2026-12",
+    "value": "<base64 编码的 64 字节 Ed25519 签名>"
+  }
+}
+```
+
+规则：
+
+- **签名覆盖的字节**：索引 JSON 去掉顶层 `signature` 字段后，按 key 字典序排序、
+  紧凑分隔符（无多余空白）、`ensure_ascii=False`、UTF-8 编码。发布端与宿主共用
+  `tgmonitor.plugins.trust.canonical_index_bytes()`，规则漂移会导致验签失败。
+- **验签算法**：只接受 `ed25519`；`key_id` 必须在宿主编译进来的公钥表
+  （`plugins/trust.py:TRUSTED_KEYS`）里；签名必须是合法 base64 且解码后 64 字节。
+- **fail closed**：签名缺失、算法不支持、key_id 未知、base64 非法、验签不匹配
+  → 整个索引拒绝（记在源结果上，不影响其它源）。
+- **schema 1 仍兼容**：第三方源可继续用无签名的 schema 1；带签名的 schema 2
+  宿主会自动验签。内置官方源在后续阶段会固定要求签名，届时收到 schema 1
+  视为降级攻击并拒绝。
+- **密钥轮换**：`TRUSTED_KEYS` 可同时保留新旧两个 key_id 一个版本周期，之后移除旧项。
+
+> 当前状态（阶段 A）：验签框架与 schema 2 解析已实现，公钥尚未填入
+> `TRUSTED_KEYS`，因此带签名的 schema 2 索引会因「未知 key_id」被拒。公钥就位后
+> 无需改其它代码即可激活。
 
 ## 3. 插件包（zip）
 
