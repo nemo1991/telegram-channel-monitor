@@ -56,6 +56,11 @@ SOURCES_FILE = "sources.json"
 INSTALLED_FILE = "installed.json"
 DEFAULT_INDEX_NAME = "index.json"
 
+# 内置官方源（3.0.2 阶段 D）：宿主只信任编译进来的这一个官方源，且强制验签。
+# 用户仍可添加任意第三方源，但第三方源签名可选、UI 标「未验证」。
+OFFICIAL_SOURCE_NAME = "tgmonitor 官方"
+OFFICIAL_SOURCE_URL = "https://tgmon-plugins.tiarea.cn"
+
 MAX_INDEX_BYTES = 1 * 1024 * 1024  # 索引最大 1 MiB
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024  # 单个 zip 包最大 50 MiB
 MAX_TOTAL_UNCOMPRESSED = 200 * 1024 * 1024  # 解压总量上限（压缩炸弹防护）
@@ -321,6 +326,22 @@ class SourceFetchResult:
 # ---- URL / 读取 ----
 
 
+def is_official_source(source: PluginSource) -> bool:
+    """该源是否指向内置官方源（按 URL 判定，不按名称）。
+
+    只看 URL：源名称是用户可改的展示标签，不能作为信任依据；攻击者起一个叫
+    「tgmonitor 官方」的源不应获得强制验签特权。URL 做规范化比较（去尾部斜杠、
+    忽略查询串），使 `https://x.cn` 与 `https://x.cn/` 等价。
+    """
+    candidate = urlsplit(source.url.strip())
+    official = urlsplit(OFFICIAL_SOURCE_URL)
+    return (
+        candidate.scheme.lower() == official.scheme.lower()
+        and candidate.netloc.lower() == official.netloc.lower()
+        and candidate.path.rstrip("/") == official.path.rstrip("/")
+    )
+
+
 def is_https_url(url: str) -> bool:
     """只接受 HTTPS 且有主机名的 URL — 插件是可信进程内代码，明文 HTTP 直接拒绝。"""
     try:
@@ -454,9 +475,16 @@ async def fetch_source(
     source: PluginSource,
     *,
     getter: HttpGet | None = None,
-    require_signature: bool = False,
+    require_signature: bool | None = None,
 ) -> SourceFetchResult:
-    """抓取单个源的索引。失败只落在该结果的 `error` 上，不抛给调用方。"""
+    """抓取单个源的索引。失败只落在该结果的 `error` 上，不抛给调用方。
+
+    `require_signature=None`（默认）= **按源自动判定**：内置官方源强制验签，
+    第三方源不强制（签名可选、UI 标未验证）。显式传 True/False 仅供测试覆盖；
+    生产调用方一律走默认，不能绕过官方源的强制验签。
+    """
+    if require_signature is None:
+        require_signature = is_official_source(source)
     try:
         if getter is None:
             data = await _http_get_async(source.index_url, max_bytes=MAX_INDEX_BYTES)
@@ -475,7 +503,7 @@ async def fetch_source(
 
 
 async def fetch_all_sources(
-    plugins_dir: Path, *, getter: HttpGet | None = None, require_signature: bool = False
+    plugins_dir: Path, *, getter: HttpGet | None = None, require_signature: bool | None = None
 ) -> tuple[SourceFetchResult, ...]:
     """串行抓取全部源（源数量小，串行避免对目标站点的并发冲击）。"""
     results: list[SourceFetchResult] = []

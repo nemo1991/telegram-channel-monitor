@@ -242,6 +242,13 @@ jobs:
               "test_update_ignores_malicious_same_id_source",
               "test_update_rejects_source_url_change",
               "test_merge_failed_source_keeps_stale_snapshot",
+              # 3.0.2 阶段 D 发布平台守护：产物必过宿主验签、官方源强制签名、
+              # 可复现打包、端到端安装，防「发布端与宿主验签漂移」静默失效。
+              "test_build_registry_index_passes_host_verification",
+              "test_build_plugin_zip_is_reproducible",
+              "test_official_source_forces_signature",
+              "test_tampered_index_rejected_by_host",
+              "test_end_to_end_install_from_published_index",
               "test_plugin_command_registered_everywhere",
               "test_plugins_does_not_import_qt_or_qasync",
               "test_cli_does_not_import_qt_or_qasync",

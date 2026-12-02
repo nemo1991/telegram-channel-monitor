@@ -1,0 +1,128 @@
+name: Plugin Registry Publish
+
+# 官方插件源发布：校验 → 可复现打包 → Ed25519 签名 → 部署 Cloudflare Pages。
+# 触发：plugins-v* tag（正式发布）或 workflow_dispatch（手动重建/演练）。
+# 私钥只在 protected environment 里可用，任何 repo write 权限者不能绕过审批签名。
+on:
+  push:
+    tags: ["plugins-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: plugin-registry-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: plugin-registry-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --all-extras --group dev -q
+
+      # 私钥从 Secret 写到 runner 临时文件（600 权限），构建后立刻 shred。
+      # 绝不写进仓库 / 产物 / 日志；脚本只从内存读它签索引。
+      - name: Write signing key to temp file
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
+        run: |
+          if [ -z "$PLUGIN_SIGNING_KEY" ]; then
+            echo "::error::PLUGIN_SIGNING_KEY secret 未配置"; exit 2
+          fi
+          printf '%s\n' "$PLUGIN_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+          chmod 600 "$RUNNER_TEMP/signing.pem"
+
+      - name: Build + sign registry
+        run: |
+          uv run python scripts/build_plugin_registry.py \
+            --plugins-dir plugins \
+            --output-dir dist \
+            --base-url https://tgmon-plugins.tiarea.cn \
+            --key-id tgmon-2026-12 \
+            --signing-key-file "$RUNNER_TEMP/signing.pem" \
+            --index-name "tgmonitor 官方插件源" \
+            --publisher tgmonitor \
+            --clean
+
+      - name: Shred signing key
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/signing.pem" ] && shred -u "$RUNNER_TEMP/signing.pem" || true
+
+      # 二次自检：用宿主解析器验 dist/index.json（构建脚本内已验一次，这里是
+      # 部署前的独立防线，防止产物在步骤间被意外改写）。
+      - name: Verify signed index with host parser
+        run: |
+          uv run python - <<'PY'
+          from pathlib import Path
+          from tgmonitor.plugins.registry import PluginIndex
+
+          raw = Path("dist/index.json").read_bytes()
+          index = PluginIndex.from_bytes(raw, require_signature=True)
+          assert index.signer_key_id == "tgmon-2026-12", index.signer_key_id
+          assert index.plugins, "索引不应为空"
+          for p in index.plugins:
+              assert Path("dist", p.artifact.url.rsplit("/", 1)[-1]).is_file(), p.id
+          print(f"验签通过：{len(index.plugins)} 个插件, key_id={index.signer_key_id}")
+          PY
+
+      - name: Copy site template into dist
+        run: cp site/index.html dist/index.html
+
+      - name: Upload artifacts (audit)
+        uses: actions/upload-artifact@v5
+        with:
+          name: plugin-registry-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: >-
+            pages deploy dist
+            --project-name=${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
+            --branch=main
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      # 主 smoke test 用 Pages 必然分配的 .pages.dev 子域：自定义域名的 CNAME
+      # 在首次部署时可能尚未生效，不能让它把「部署成功」误报成失败。
+      - name: Smoke test deployed index (pages.dev)
+        env:
+          PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          import urllib.request
+          from tgmonitor.plugins.registry import PluginIndex
+
+          url = f"https://{os.environ['PAGES_PROJECT']}.pages.dev/index.json"
+          raw = urllib.request.urlopen(url, timeout=30).read()
+          index = PluginIndex.from_bytes(raw, require_signature=True)
+          assert index.signer_key_id == "tgmon-2026-12", index.signer_key_id
+          print(f"线上索引验签通过：{len(index.plugins)} 个插件, key_id={index.signer_key_id}")
+          PY
+
+      # 自定义域名可达性：best-effort，DNS 尚未生效不阻塞发布（宿主官方源地址
+      # 仍是 tiarea.cn，运维配好 CNAME 后此步自然转绿）。
+      - name: Check custom domain (best-effort)
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 15 https://tgmon-plugins.tiarea.cn/index.json \
+            | head -c 200
+          echo "  <- 自定义域名可达"

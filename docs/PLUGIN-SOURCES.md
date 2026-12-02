@@ -155,6 +155,22 @@ demo.zip                 demo.zip
 | 缓存降级 | 抓取失败的源保留上次成功快照并标 `stale`，UI 显示「暂时不可用·旧快照」；不从 stale 快照更新 |
 | 更新锁源 | `plugin update` 只从已装记录锁定的来源（源名 + URL）更新；校验版本递增与签名者一致，拒绝跨源 / 换签名者 / 降级 |
 
+### 内置官方源与强制验签（3.0.2 阶段 D）
+
+宿主内置一个官方源常量：`https://tgmon-plugins.tiarea.cn`（名称「tgmonitor 官方」）。
+对**指向该 URL 的源**（按 URL 判定，不按可伪造的名称），宿主在抓取索引时
+**自动强制验签**（`require_signature=True`）：带 `tgmon-2026-12` 签名的 schema 2
+索引正常信任；无签名的 schema 1 索引被当作降级攻击拒绝。此行为是协议层默认，
+调用方无法绕过。第三方源仍可添加，签名可选，UI/CLI 标「未验证」（见阶段 B）。
+
+官方源（静态站点）部署在 Cloudflare Pages，由 GitHub Actions 从本仓库 `plugins/<id>/`
+构建：校验 `plugin.toml` → 可复现打包（固定时间戳/顺序/压缩）→ 计算 SHA256 →
+生成 schema 2 索引 → 用 protected environment 里的 Ed25519 私钥签名 → 部署。
+发布脚本 `scripts/build_plugin_registry.py` 直接复用宿主的 `canonical_index_bytes()`
+与 `PluginIndex.from_bytes(require_signature=True)` 做自验，**产物索引必须能被宿主
+解析器验过才会落盘**，杜绝发布端与宿主验签规则漂移。发布流水线见
+`.github/workflows/plugin-registry.yml`。
+
 ### 更新的来源锁定（3.0.2）
 
 `plugin update <id>` **不接受 `--source`**：更新只认安装时记录在 `installed.json`
