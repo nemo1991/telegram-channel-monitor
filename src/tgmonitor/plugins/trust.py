@@ -36,16 +36,18 @@ SUPPORTED_ALGORITHMS = frozenset({"ed25519"})
 
 # 编译进宿主的公钥表：key_id → PEM 字符串。
 #
-# 注意：阶段 A 实施时公钥尚未提供：这里保留一个明确的空占位并在加载时警告，
-# 官方源带签名的索引会因「key_id 不在白名单」被拒（fail closed）—— 这是安全的
-# 默认方向。拿到公钥后，把下面字典填成真实值即可激活验签，无需改其它代码：
-#
-#   TRUSTED_KEYS: dict[str, str] = {
-#       "tgmon-2026-12": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n",
-#   }
+# 这是宿主侧唯一的信任根 — 只信任编译进来的公钥，绝不信任运行时下载的密钥。
+# 对应私钥保存在发布平台的 protected Secret 中，永不进入本仓库。验签失败
+# 一律 fail closed（由 `registry.py` 转成 `RegistryValidationError`）。
 #
 # 轮换：新 key_id 与旧 key_id 可同时保留一个版本周期，之后移除旧项。
-TRUSTED_KEYS: dict[str, str] = {}
+TRUSTED_KEYS: dict[str, str] = {
+    "tgmon-2026-12": (
+        "-----BEGIN PUBLIC KEY-----\n"
+        "MCowBQYDK2VwAyEAIak91gso9yGmYB10FMElBoBQoOj1xMHw15rgcGMEJQM=\n"
+        "-----END PUBLIC KEY-----\n"
+    ),
+}
 
 # 签名本身的长度（Ed25519 原始签名固定 64 字节）。
 _SIGNATURE_BYTES = 64

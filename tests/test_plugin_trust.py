@@ -12,8 +12,12 @@ import base64
 import json
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
+    load_pem_public_key,
+)
 
 from tgmonitor.plugins import trust
 from tgmonitor.plugins.registry import PluginIndex, RegistryValidationError
@@ -182,11 +186,27 @@ def test_signed_schema2_passes_when_signature_required(trusted: Ed25519PrivateKe
     assert idx.schema == 2
 
 
-# ---- 公钥未配置时 fail closed ----
+# ---- 信任根守护 ----
+
+
+def test_builtin_trusted_keys_are_valid_ed25519() -> None:
+    """内置公钥表守护：每个 key_id 都必须映射到一把合法 Ed25519 公钥。
+
+    防止轮换时填错 PEM / 误清空信任根，导致官方源永远无法验签（fail closed）
+    或信任根被静默替换。
+    """
+    assert trust.TRUSTED_KEYS, "内置公钥表不能为空"
+    for key_id, pem in trust.TRUSTED_KEYS.items():
+        assert key_id and key_id.strip() == key_id, f"非法 key_id: {key_id!r}"
+        key = load_pem_public_key(pem.encode("utf-8"))
+        assert isinstance(key, Ed25519PublicKey), f"{key_id} 不是 Ed25519 公钥"
+
+
+# ---- 公钥表为空时 fail closed ----
 
 
 def test_no_trusted_keys_rejects_signed_index(monkeypatch: pytest.MonkeyPatch) -> None:
-    """阶段 A 公钥未填入时，带签名的官方索引因未知 key_id 被拒（安全默认）。"""
+    """公钥表被清空时（如紧急撤销），带签名的官方索引因未知 key_id 被拒。"""
     private, _ = _keypair()
     monkeypatch.setattr(trust, "TRUSTED_KEYS", {})
     with pytest.raises(RegistryValidationError, match="未知签名 key_id"):
