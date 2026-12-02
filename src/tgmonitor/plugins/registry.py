@@ -37,7 +37,7 @@ import tomllib
 import urllib.request
 import zipfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -308,6 +308,9 @@ class SourceFetchResult:
     # 索引声明的发布者（未验证）+ 验签通过的 key_id（已验证身份）。
     publisher: str = ""
     signer_key_id: str | None = None
+    # 本次抓取失败、plugins 来自上次成功快照（P1-2 缓存降级）。
+    # True 时 UI 必须显示「暂时不可用·显示旧快照」，不得当作「确实为空」。
+    stale: bool = False
 
     @property
     def verified(self) -> bool:
@@ -481,6 +484,33 @@ async def fetch_all_sources(
             await fetch_source(source, getter=getter, require_signature=require_signature)
         )
     return tuple(results)
+
+
+def merge_fetch_results(
+    fresh: Sequence[SourceFetchResult], previous: Sequence[SourceFetchResult]
+) -> tuple[SourceFetchResult, ...]:
+    """把本次抓取结果与上次成功快照合并（P1-2 缓存降级）。
+
+    - 抓取成功的源 → 用新结果替换（快照随之刷新）；
+    - 抓取失败的源 → 若上次有**成功且非空**的快照，保留它并挂上本次 error、
+      标 `stale=True`；否则保留失败结果（空 plugins + error），不伪造旧数据；
+    - 上次快照里有、但本次 sources.json 已删除的源 → 不复活（以当前源清单为准）。
+
+    纯函数、无 IO / 无 Qt，便于隔离单测。
+    """
+    old_by_name = {r.source.name: r for r in previous if r.error is None and r.plugins}
+    merged: list[SourceFetchResult] = []
+    for result in fresh:
+        if result.error is None:
+            merged.append(result)
+            continue
+        old = old_by_name.get(result.source.name)
+        if old is None:
+            merged.append(result)
+            continue
+        # 保留旧快照的 plugins / 身份 / URL，只挂本次 error 并标 stale。
+        merged.append(replace(old, error=result.error, stale=True))
+    return tuple(merged)
 
 
 # ---- 包校验与安装 ----

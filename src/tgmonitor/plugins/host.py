@@ -52,10 +52,12 @@ from tgmonitor.plugins.registry import (
     find_remote,
     find_remote_in,
     install_plugin,
+    merge_fetch_results,
     read_installed,
     read_sources,
     source_conflicts,
     uninstall_plugin,
+    update_available,
 )
 from tgmonitor.plugins.schedule import JobSnapshot, SchedulerView, TaskTable
 
@@ -556,13 +558,15 @@ class PluginHost:
         return self._remote_results
 
     async def fetch_remote(self, *, getter=None) -> tuple[SourceFetchResult, ...]:
-        """抓取所有源的索引并缓存。
+        """抓取所有源的索引并合并进缓存（P1-2 缓存降级）。
 
-        单个源失败只记在 `SourceFetchResult.error`,不抛;全失败时保留上次
-        成功缓存还是覆盖?这里选择**覆盖**——用户主动点「刷新」时应看到最新
-        状态(全失败就显示错误),但已安装插件完全不受影响。
+        单个源失败只记在该源的 `error`,不抛、不阻断其它源。合并规则见
+        `merge_fetch_results`：成功的源刷新快照，失败的源保留上次成功快照
+        并标 `stale=True`（UI 显示「暂时不可用」而非「确实为空」）。
+        已安装插件完全不因抓取失败受影响。
         """
-        self._remote_results = await fetch_all_sources(self._plugins_dir, getter=getter)
+        fresh = await fetch_all_sources(self._plugins_dir, getter=getter)
+        self._remote_results = merge_fetch_results(fresh, self._remote_results)
         self._notify_state()
         return self._remote_results
 
@@ -653,6 +657,88 @@ class PluginHost:
             return False
         # 新插件进发现表 → DISABLED;refresh_discovered 只在有新增时通知,
         # 覆盖安装(同 id)不新增记录,这里补一次通知让 UI 更新版本号。
+        self.refresh_discovered()
+        self._notify_state()
+        return True
+
+    async def update(self, plugin_id: str, *, getter=None) -> bool:
+        """更新已装插件到其**原来源**的新版本（P1-1 更新闭环）。
+
+        绝不复用 install 的「任意选源」路径：否则攻击者加一个同名恶意源、
+        用户点「更新」就把官方插件换成恶意包，阶段 B 的冲突闸门会被绕开。
+        四道闸门按序拦截，任一不满足都拒绝（返回 False，已装版本不受影响）：
+
+        1. 必须有已装记录，且记录了来源；
+        2. 只认安装时锁定的来源（源名 + URL），同名换 URL 视为换源、拒绝；
+        3. 源抓取必须是本次成功的（stale 旧快照不得用于更新）；
+        4. 远端版本必须更新；已验签插件的新索引必须由**同一 key_id** 验签，
+           防「已验证 → 未验证 / 换签名者」的降级。
+
+        底层复用 `install_plugin` 的 SHA256 + zip-slip 防护 + 原子替换回滚。
+        """
+        installed = read_installed(self._plugins_dir).get(plugin_id)
+        if installed is None:
+            log.warning("插件 %s 未安装,无法更新", plugin_id)
+            return False
+        if not installed.source:
+            log.warning("插件 %s 无来源记录,无法更新（请先卸载重装）", plugin_id)
+            return False
+
+        # 闸门 2：锁定安装时的来源。source_name 与 source_url 双字段比对，
+        # 防止「同名源换 URL」把更新变成跨源替换。
+        resolved = await self._resolve_remote(
+            plugin_id, source_name=installed.source, getter=getter
+        )
+        if resolved is None:
+            return False
+        source, remote, result = resolved
+        if installed.source_url and installed.source_url != source.url:
+            log.warning(
+                "插件 %s 来源 URL 已变更（记录 %s / 现 %s）,拒绝更新,请卸载后重装",
+                plugin_id,
+                installed.source_url,
+                source.url,
+            )
+            return False
+
+        # 闸门 3：stale 快照是上次成功抓取的旧索引,不能据此更新。
+        if result.stale:
+            log.warning("插件 %s 的源 %s 本次抓取失败（旧快照）,拒绝更新", plugin_id, source.name)
+            return False
+
+        # 闸门 4：版本递增 + 签名者一致性。
+        if not update_available(installed, remote):
+            log.warning(
+                "插件 %s 远端版本 %s 不新于已装 %s,无需更新",
+                plugin_id,
+                remote.version,
+                installed.version,
+            )
+            return False
+        if installed.signer_key_id is not None and installed.signer_key_id != result.signer_key_id:
+            log.warning(
+                "插件 %s 签名者变更（已装 %s / 新 %s）,拒绝更新",
+                plugin_id,
+                installed.signer_key_id,
+                result.signer_key_id,
+            )
+            return False
+
+        try:
+            await install_plugin(
+                self._plugins_dir,
+                remote,
+                source.name,
+                api_version=self._api_version,
+                getter=getter,
+                source_url=source.url,
+                signer_key_id=result.signer_key_id,
+            )
+        except RegistryError as exc:
+            log.warning("插件 %s 更新失败: %s", plugin_id, exc)
+            return False
+        # 覆盖安装不新增发现记录,补一次通知让 UI 拿到新版本号。
+        # 代码已换但 Python 模块不热重载 —— 提示由 UI/CLI 负责。
         self.refresh_discovered()
         self._notify_state()
         return True

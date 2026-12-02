@@ -41,6 +41,7 @@ from tgmonitor.ui.widgets.plugin_manager_panel import PluginManagerPanel
 
 if TYPE_CHECKING:
     from tgmonitor.plugins.host import PluginHost
+    from tgmonitor.plugins.registry import RemotePlugin, SourceFetchResult
 
 log = logging.getLogger(__name__)
 
@@ -172,6 +173,12 @@ class PluginManagerPage(QWidget):
         self.btn_install.setEnabled(False)
         self.btn_install.clicked.connect(self._on_install)
         remote_btn_row.addWidget(self.btn_install)
+        self.btn_update = QPushButton(self.tr("更新选中插件"))
+        self.btn_update.setObjectName("pluginRemoteUpdateBtn")
+        self.btn_update.setEnabled(False)
+        self.btn_update.setToolTip(self.tr("只从该插件原先安装的来源更新,需重启生效"))
+        self.btn_update.clicked.connect(self._on_update)
+        remote_btn_row.addWidget(self.btn_update)
         self.btn_uninstall = QPushButton(self.tr("卸载选中插件"))
         self.btn_uninstall.setObjectName("pluginRemoteUninstallBtn")
         self.btn_uninstall.setEnabled(False)
@@ -188,6 +195,57 @@ class PluginManagerPage(QWidget):
         return tab
 
     # ---- 呈现 ----
+
+    def _fill_remote_row(
+        self,
+        row: int,
+        result: SourceFetchResult,
+        remote: RemotePlugin,
+        installed: dict[str, str],
+        conflicts: dict[str, tuple[str, ...]],
+    ) -> None:
+        """填充远端表格一行（名称 / ID / 版本 / 来源身份）。"""
+        self.remote_table.setItem(row, 0, QTableWidgetItem(remote.name))
+        id_item = QTableWidgetItem(remote.id)
+        id_item.setData(Qt.ItemDataRole.UserRole, result.source.name)
+        # UserRole+1 存「可更新」布尔 —— 选中行时据此启用更新按钮。
+        updatable = False
+        if remote.id in installed:
+            updatable = update_available(
+                InstalledPlugin(id=remote.id, version=installed[remote.id], source=""),
+                remote,
+            )
+        id_item.setData(Qt.ItemDataRole.UserRole + 1, updatable)
+        self.remote_table.setItem(row, 1, id_item)
+
+        version = remote.version
+        if remote.id in installed:
+            version += f" (已装 {installed[remote.id]})"
+            if updatable:
+                version += " · 可更新"
+        self.remote_table.setItem(row, 2, QTableWidgetItem(version))
+
+        # 身份分两层呈现：签名 key_id 是密码学证明，publisher 只是声明值。
+        # 二者不可混为一谈——显示「发布者 X」绝不等于「已验证」。
+        source_label = result.source.name
+        if result.signer_key_id:
+            source_label += f" · {self.tr('已验证')}({result.signer_key_id})"
+        else:
+            source_label += f" · {self.tr('未验证')}"
+        if remote.id in conflicts:
+            source_label += f" · {self.tr('同名冲突')}"
+        source_item = QTableWidgetItem(source_label)
+        # 每行都带上来源名：安装时显式传回宿主，杜绝多源同 id 静默取先者。
+        source_item.setData(Qt.ItemDataRole.UserRole, result.source.name)
+        source_item.setToolTip(
+            self.tr("源: {name}\nURL: {url}\n发布者声明: {pub}\n签名: {sig}").format(
+                name=result.source.name,
+                url=result.source.url,
+                pub=result.publisher or self.tr("未声明"),
+                sig=result.signer_key_id or self.tr("未验证（不要安装不明来源插件）"),
+            )
+        )
+        self.remote_table.setItem(row, 3, source_item)
 
     def _refresh_sources(self) -> None:
         """宿主状态变更 / 源变更后重绘源列表 + 远端目录。"""
@@ -206,50 +264,26 @@ class PluginManagerPage(QWidget):
         self.remote_table.blockSignals(True)
         self.remote_table.setRowCount(0)
         errors: list[str] = []
+        stale_sources: list[str] = []
         for result in self._host.remote_results():
             if result.error:
                 errors.append(f"{result.source.name}: {result.error}")
+            if result.stale:
+                stale_sources.append(result.source.name)
             for remote in result.plugins:
                 row = self.remote_table.rowCount()
                 self.remote_table.insertRow(row)
-                self.remote_table.setItem(row, 0, QTableWidgetItem(remote.name))
-                id_item = QTableWidgetItem(remote.id)
-                id_item.setData(Qt.ItemDataRole.UserRole, result.source.name)
-                self.remote_table.setItem(row, 1, id_item)
-                version = remote.version
-                if remote.id in installed:
-                    version += f" (已装 {installed[remote.id]})"
-                    if update_available(
-                        InstalledPlugin(id=remote.id, version=installed[remote.id], source=""),
-                        remote,
-                    ):
-                        version += " · 可更新"
-                self.remote_table.setItem(row, 2, QTableWidgetItem(version))
-
-                # 身份分两层呈现：签名 key_id 是密码学证明，publisher 只是声明值。
-                # 二者不可混为一谈——显示「发布者 X」绝不等于「已验证」。
-                source_label = result.source.name
-                if result.signer_key_id:
-                    source_label += f" · {self.tr('已验证')}({result.signer_key_id})"
-                else:
-                    source_label += f" · {self.tr('未验证')}"
-                if remote.id in conflicts:
-                    source_label += f" · {self.tr('同名冲突')}"
-                source_item = QTableWidgetItem(source_label)
-                # 每行都带上来源名：安装时显式传回宿主，杜绝多源同 id 静默取先者。
-                source_item.setData(Qt.ItemDataRole.UserRole, result.source.name)
-                source_item.setToolTip(
-                    self.tr("源: {name}\nURL: {url}\n发布者声明: {pub}\n签名: {sig}").format(
-                        name=result.source.name,
-                        url=result.source.url,
-                        pub=result.publisher or self.tr("未声明"),
-                        sig=result.signer_key_id or self.tr("未验证（不要安装不明来源插件）"),
-                    )
-                )
-                self.remote_table.setItem(row, 3, source_item)
+                self._fill_remote_row(row, result, remote, installed, conflicts)
         self.remote_table.blockSignals(False)
 
-        if errors:
+        if errors and stale_sources:
+            # P1-2:失败源保留旧快照 —— 明确告知用户列表可能是上一次成功的结果。
+            self.lbl_source_status.setText(
+                self.tr("部分源暂时不可用(显示上次成功的缓存): {errors}").format(
+                    errors="; ".join(errors)
+                )
+            )
+        elif errors:
             self.lbl_source_status.setText(
                 self.tr("部分源抓取失败: {errors}").format(errors="; ".join(errors))
             )
@@ -284,6 +318,11 @@ class PluginManagerPage(QWidget):
         self.btn_uninstall.setEnabled(
             has_selection and pid is not None and pid in self._host.records()
         )
+        id_item = self.remote_table.item(row, 1) if has_selection else None
+        updatable = (
+            bool(id_item.data(Qt.ItemDataRole.UserRole + 1)) if id_item is not None else False
+        )
+        self.btn_update.setEnabled(has_selection and pid is not None and updatable)
 
     def _remote_id_at(self, row: int) -> str | None:
         item = self.remote_table.item(row, 1) if row >= 0 else None
@@ -369,6 +408,38 @@ class PluginManagerPage(QWidget):
                 self.tr("安装失败: {err}").format(err=exc)
             ),
             error_label="install_plugin",
+        )
+
+    def _on_update(self) -> None:
+        row = self.remote_table.currentRow()
+        pid = self._remote_id_at(row)
+        if pid is None:
+            return
+        self.btn_update.setEnabled(False)
+        self.lbl_remote_hint.setText(self.tr("正在更新 {pid}…").format(pid=pid))
+
+        def _done(ok: bool) -> None:
+            self.btn_update.setEnabled(True)
+            if ok:
+                self.lbl_remote_hint.setText(
+                    self.tr("已更新 {pid}(代码变更需重启应用后生效)").format(pid=pid)
+                )
+                self._notify_changed()
+            else:
+                self.lbl_remote_hint.setText(
+                    self.tr("更新失败: 已是最新 / 来源不可用 / 签名者变更,详见日志")
+                )
+
+        # host.update 内部锁定已装记录的来源 —— 不传选中行来源,
+        # 避免「选中恶意同名源行点更新」把官方插件换掉。
+        run_coro(
+            self._loop,
+            self._host.update(pid),
+            on_success=_done,
+            on_error=lambda exc: self.lbl_remote_hint.setText(
+                self.tr("更新失败: {err}").format(err=exc)
+            ),
+            error_label="update_plugin",
         )
 
     def _on_uninstall(self) -> None:

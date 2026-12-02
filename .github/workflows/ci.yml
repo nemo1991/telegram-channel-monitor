@@ -236,6 +236,12 @@ jobs:
               "test_multi_source_same_id_rejected",
               "test_host_install_conflict_requires_explicit_source",
               "test_ui_remote_table_shows_signing_status",
+              # 3.0.2 阶段 C 更新闭环守护：更新锁定原来源 / 拒绝签名者变更 /
+              # 缓存失败保留旧快照，防「更新」被当成新投毒入口。
+              "test_update_rejects_signer_change",
+              "test_update_ignores_malicious_same_id_source",
+              "test_update_rejects_source_url_change",
+              "test_merge_failed_source_keeps_stale_snapshot",
               "test_plugin_command_registered_everywhere",
               "test_plugins_does_not_import_qt_or_qasync",
               "test_cli_does_not_import_qt_or_qasync",
