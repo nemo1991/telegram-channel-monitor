@@ -8,6 +8,7 @@
     refresh              从所有源抓取最新索引（--json 输出远端目录）
     remote               列出缓存的远端可安装插件（--json）
     install <id> [--source name] [--yes]
+    update <id> --yes
     uninstall <id> --yes
     enable <id> / disable <id>
     config-get <id> [key] / config-set <id> <key> <value> --yes
@@ -241,6 +242,23 @@ async def _install(args: argparse.Namespace, host: PluginHost, getter: Any) -> N
     )
 
 
+async def _update(args: argparse.Namespace, host: PluginHost, getter: Any) -> None:
+    from tgmonitor.cli._common import CliError
+
+    _require_yes(args, "update")
+    pid = args.plugin_id
+    if pid not in host.installed_versions():
+        raise CliError(f"插件未安装,无法更新: {pid}")
+    ok = await host.update(pid, getter=getter)
+    if not ok:
+        raise CliError("更新失败: 已是最新 / 来源不可用 / 签名者变更 / 校验失败,详见日志")
+    _emit(
+        {"ok": True, "id": pid, "version": host.installed_versions().get(pid, "")},
+        as_json=_json_flag(args),
+        text_rows=[f"已更新 {pid}(代码变更需重启应用后生效)"],
+    )
+
+
 async def _uninstall(args: argparse.Namespace, host: PluginHost, _getter: Any) -> None:
     from tgmonitor.cli._common import CliError
 
@@ -297,6 +315,7 @@ _HANDLERS: dict[str, Handler] = {
     "source-remove": _remove_source,
     "refresh": _refresh,
     "install": _install,
+    "update": _update,
     "uninstall": _uninstall,
     "enable": _toggle,
     "disable": _toggle,
@@ -318,7 +337,7 @@ async def run_plugin(
     if handler is None:
         raise CliError(
             "用法: tgmon-cli plugin {list|sources|source-add|source-remove|refresh|remote|"
-            "install|uninstall|enable|disable|config-get|config-set} ..."
+            "install|update|uninstall|enable|disable|config-get|config-set} ..."
         )
 
     if host is not None:
