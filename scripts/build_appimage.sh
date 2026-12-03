@@ -17,6 +17,9 @@ APPDIR=AppDir
 OUT=tgmonitor-x86_64.AppImage
 ICON_SVG=src/tgmonitor/resources/app_icon.svg
 ICON_PNG=tgmonitor-256x256.png
+# AppStream metainfo:appimagetool 检查 usr/share/metainfo/<appid>.appdata.xml,
+# 缺失时警告 "AppStream upstream metadata is missing"(桌面应用中心也拿不到描述)。
+METAINFO=src/tgmonitor/resources/tgmonitor.appdata.xml
 
 if [[ ! -d "$DIST" ]]; then
     echo "❌ $DIST 不存在 — 请先跑 PyInstaller:"
@@ -30,7 +33,8 @@ mkdir -p \
     "$APPDIR/usr/bin" \
     "$APPDIR/usr/lib" \
     "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
-    "$APPDIR/usr/share/applications"
+    "$APPDIR/usr/share/applications" \
+    "$APPDIR/usr/share/metainfo"
 
 # ---- 二进制 + 所有 deps 拷到 AppDir/usr/lib/ ----
 cp -r "$DIST"/* "$APPDIR/usr/lib/"
@@ -69,6 +73,13 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=tgmonitor
 EOF
+
+# ---- AppStream metainfo(消 appimagetool 的 metadata missing 警告)----
+if [[ -f "$METAINFO" ]]; then
+    cp "$METAINFO" "$APPDIR/usr/share/metainfo/tgmonitor.appdata.xml"
+else
+    echo "⚠️ $METAINFO 不存在,AppImage 将缺 AppStream 元数据"
+fi
 
 # ---- AppRun(让 AppDir 变成可执行 + 转发到 usr/bin/tgmonitor)----
 cat > "$APPDIR/AppRun" <<'EOF'
