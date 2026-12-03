@@ -17,8 +17,11 @@ APPDIR=AppDir
 OUT=tgmonitor-x86_64.AppImage
 ICON_SVG=src/tgmonitor/resources/app_icon.svg
 ICON_PNG=tgmonitor-256x256.png
-# AppStream metainfo:appimagetool 检查 usr/share/metainfo/<appid>.appdata.xml,
-# 缺失时警告 "AppStream upstream metadata is missing"(桌面应用中心也拿不到描述)。
+# AppStream:appimagetool 用 desktop 文件名推 appid,再查
+# usr/share/metainfo/<appid>.appdata.xml 并调 appstreamcli 严格校验。
+# appid 必须反向域名(RDNS),且 desktop 文件要同时出现在 usr/share/applications/
+# 下,否则校验报 cid-desktopapp-is-not-rdns / desktop-file-not-found 而失败。
+APP_ID=io.github.nemo1991.TelegramChannelMonitor
 METAINFO=src/tgmonitor/resources/tgmonitor.appdata.xml
 
 if [[ ! -d "$DIST" ]]; then
@@ -60,7 +63,9 @@ cp "$ICON_SVG" "$APPDIR/tgmonitor.svg"
 [[ -f "$ICON_PNG" ]] && cp "$ICON_PNG" "$APPDIR/usr/share/icons/hicolor/256x256/apps/tgmonitor.png" || true
 
 # ---- .desktop entry ----
-cat > "$APPDIR/tgmonitor.desktop" <<EOF
+# 顶层一份供 appimagetool 识别 appid;usr/share/applications/ 一份供
+# appstreamcli 校验 launchable 指向的 desktop-id(缺了会 desktop-file-not-found)。
+cat > "$APPDIR/$APP_ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Telegram Channel Monitor
@@ -75,8 +80,9 @@ StartupWMClass=tgmonitor
 EOF
 
 # ---- AppStream metainfo(消 appimagetool 的 metadata missing 警告)----
+cp "$APPDIR/$APP_ID.desktop" "$APPDIR/usr/share/applications/$APP_ID.desktop"
 if [[ -f "$METAINFO" ]]; then
-    cp "$METAINFO" "$APPDIR/usr/share/metainfo/tgmonitor.appdata.xml"
+    cp "$METAINFO" "$APPDIR/usr/share/metainfo/$APP_ID.appdata.xml"
 else
     echo "⚠️ $METAINFO 不存在,AppImage 将缺 AppStream 元数据"
 fi
