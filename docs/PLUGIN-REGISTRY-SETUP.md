@@ -1,6 +1,6 @@
 # 插件发布平台：维护者准备清单与操作指南
 
-> **配套文档**：[`PLUGIN-REGISTRY-PLAN-3.0.2.md`](PLUGIN-REGISTRY-PLAN-3.0.2.md)（3.0.2 规划）。
+> **配套文档**：[`history/PLUGIN-REGISTRY-PLAN-3.0.2.md`](history/PLUGIN-REGISTRY-PLAN-3.0.2.md)（3.0.2 规划，已归档）。
 > 本文件只列**需要你（维护者）人工准备**的事项——账号、密钥、域名、GitHub 配置。
 > 代码与流水线由后续阶段 A~E 实现，不在本清单内。
 >
