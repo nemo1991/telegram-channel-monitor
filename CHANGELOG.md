@@ -5,6 +5,62 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [3.0.2] - 2026-12-03
+
+主题:**插件源信任根 + 官方发布平台** — 3.0.1 的插件源用 `artifact.sha256`
+校验「下载内容与索引一致」,但哈希写在同一个可伪造的索引里,源被攻破时同时改包与哈希
+即可绕过。插件是进程内无沙箱代码,防护强度与权限严重不匹配。3.0.2 用 Ed25519
+签名建立 `内置公钥 → 索引 → 哈希 → zip → 代码` 的完整信任链,并建成自动发布平台;
+阶段 A~D 全部落地且完成首次真实发布。插件契约版本 `PLUGIN_API_VERSION` 仍为 3.0.0
+(未提高);无数据库 schema 迁移,无既有 CLI 命令或配置字段删除。
+
+### 新功能
+
+- **Ed25519 索引验签与 schema 2**(#187/#188,`plugins/trust.py`):发布方用私钥对
+  规范化索引字节(去 `signature` 字段、key 排序、紧凑分隔符、UTF-8)签名,宿主用
+  编译进来的公钥验签,通过后索引内的哈希才被信任。schema 2 强制带合法 `signature`,
+  schema 1 仍兼容读取但要显式 `require_signature=True` 才放行;内置官方源自动强制
+  验签、第三方源可选。fail closed:签名缺失 / 算法不支持 / key_id 不在白名单 /
+  验签失败一律拒绝整个索引。信任根为编译进宿主的 `tgmon-2026-12` 公钥(多 key_id
+  表支持轮换),私钥只在发布平台 Secret。发布端复用同一 `canonical_index_bytes()`
+  避免签名/验签两端漂移。`cryptography>=50.0` 从传递依赖提升为运行时直接依赖,
+  `tgmonitor.spec` 收集其子模块与动态库。
+- **来源身份与抢注防护**(#189,`registry.py` / `host.py` / UI / CLI):身份分两层——
+  `publisher` 是索引声明、可伪造,`signer_key_id` 是验签结果、不可伪造;多源同 id
+  不再静默取先者,抛 `RegistryConflictError`,必须显式选源(CLI `--source` /
+  UI 选来源行)才能安装。`installed.json` 记 `publisher` / `source_url` /
+  `signer_key_id` 可追溯。来源列显示签名验证状态。
+- **更新闭环与缓存降级**(#190):新增 `tgmon-cli plugin update <id> --yes` 与 UI
+  更新按钮。更新只认 `installed.json` 锁定的来源名 + URL,四道闸门(有记录 / 锁源 /
+  非 stale / 版本递增且同一 signer_key_id)防更新变成投毒入口。拉源失败时保留旧快照
+  并标 `stale=True`,UI 显示「暂时不可用·旧快照」,CLI `remote --json` 输出身份 /
+  冲突 / stale 状态。
+- **官方发布平台**(#191,`plugins/publish.py` / `scripts/build_plugin_registry.py` /
+  `.github/workflows/plugin-registry.yml`):`plugins-v*` tag 或手动触发,私钥从
+  protected environment Secret 读到内存(不落产物/日志,用完 shred),可复现打包
+  (固定时间戳/顺序/compresslevel=9),产出后用宿主解析器 `PluginIndex.from_bytes`
+  自验,失败不落盘。部署到 Cloudflare Pages(`tgmon-plugins`),新增 `site/index.html`
+  静态浏览页与 `plugins/registry_canary` 金丝雀插件。内置官方源
+  `https://tgmon-plugins.tiarea.cn` 强制验签,按 URL 判定而非可伪造的源名。
+
+### 修复
+
+- **发布 smoke 边缘传播竞态**(#193):首次真实发布时 wrangler 报部署完成后 0.34s
+  smoke 就请求,Cloudflare 边缘节点尚未传播新子域而返回 403,把部署成功误报为失败。
+  smoke 改为最多 90s、每 3s 的就绪轮询;只重试网络层错误(HTTPError / URLError /
+  TimeoutError),验签与内容断言失败立即暴露不被重试掩盖;增加金丝雀在册断言,
+  证明本次部署的索引确实上线而非旧缓存。
+
+### 文档与 CI
+
+- 新增 `docs/PLUGIN-REGISTRY-SETUP.md`(维护者准备清单:域名 / Ed25519 密钥 /
+  Cloudflare / GitHub Secret 与 environment,含 tag 放行门禁提示),
+  `docs/PLUGIN-SOURCES.md` 补 schema 2、身份分层、强制验签、缓存降级与更新锁源契约。
+  `docs/PLUGIN-REGISTRY-PLAN-3.0.2.md` 归档至 `docs/history/`。
+- `plugin-contract` job 的 junit 关键守护追加阶段 A~D 共 15 项(验签 / 信任根 / 抢注 /
+  投毒 / 更新 / 官方源强制验签 / 发布平台),继续断言零 skip 且用例真跑过。全套
+  1431 passed / 2 skipped。
+
 ## [3.0.1] - 2026-11-30
 
 主题:**插件源分发与插件管理升级** — 在 3.0.0 插件系统上增加「添加源 →
@@ -5199,7 +5255,8 @@ collection fragility / CI 升级 / UI 视觉 / 早期 review 残留 合并发布
 - 文档明确提示:不要把 `TG_API_ID` / `TG_API_HASH` / 验证码 / session 贴到 issue
 
 <!-- 维护备注:发版时把下面的 compare 基点改成上一个 tag(例:v2.1.6...HEAD → v2.1.7...HEAD),否则链接会像 v1.8.2 那样过期。 -->
-[Unreleased]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.2...HEAD
+[3.0.2]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/nemo1991/telegram-channel-monitor/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/nemo1991/telegram-channel-monitor/compare/v2.1.7...v3.0.0
 [2.1.7]: https://github.com/nemo1991/telegram-channel-monitor/compare/v2.1.6...v2.1.7

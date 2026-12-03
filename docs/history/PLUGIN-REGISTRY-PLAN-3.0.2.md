@@ -1,9 +1,15 @@
 # 3.0.2 插件生态规划：现状审视、问题清单与在线发布平台
 
-> **状态：Proposed（2026-12-01）。尚未实施，本文件不描述现状。**
-> 现状以 [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md) / [`PLUGIN-DEVELOPMENT.md`](PLUGIN-DEVELOPMENT.md)
-> 为准；设计决策见 [`ADR-001-plugin-system.md`](ADR-001-plugin-system.md)。
-> 本文件是**点时间规划**，实施后按 `docs/README.md` 约定移入 `history/` 并加状态头。
+> **历史文档**（点时间快照，2026-12-03 自 `docs/` 归档到 `docs/history/`；原文写于
+> 2026-12-01，状态 Proposed）。阶段 A~D 已全部落地并完成首次真实发布，本文件描述的是
+> 当时的规划，其中的路径 / 参数 / 措辞可能已与实现有出入。现状以
+> [`../PLUGIN-SOURCES.md`](../PLUGIN-SOURCES.md) /
+> [`../PLUGIN-DEVELOPMENT.md`](../PLUGIN-DEVELOPMENT.md) /
+> [`../AGENTS.md`](../AGENTS.md) 为准；索引见 `docs/README.md`。
+>
+> **已知与实现的出入**：第 3.3 节写 detached signature（产物 `index.json.sig`），
+> 而第 3.4 节的 schema 草案与最终实现均为**内联 `signature` 字段**（去该字段后的
+> 规范化字节签名）。安全属性等价，以 3.4 节与 `PLUGIN-SOURCES.md` 为准。
 
 ---
 

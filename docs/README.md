@@ -18,8 +18,7 @@
 | [`ADR-001-plugin-system.md`](ADR-001-plugin-system.md) | 3.0.0 插件系统架构决策(已接受;进程内能力插件、双通道发现、窄写门面、五类能力) | 开发者 / 维护者 |
 | [`ADR-002-app-startup-lifecycle.md`](ADR-002-app-startup-lifecycle.md) | P1-9 生命周期门面重构决策(已接受;参数化 start、准原子 reconfigure、并发守卫,拆两个 PR) | 开发者 / 维护者 |
 | [`PLUGIN-DEVELOPMENT.md`](PLUGIN-DEVELOPMENT.md) | 3.0.0 插件系统用户与作者指南:安装 / 启用 / 配置 / 五类能力 / 生命周期 / 限制 / 门禁 | 使用者 / 插件作者 |
-| [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md) | 3.0.1 插件源协议:index.json 格式、HTTPS zip 包、SHA256/zip-slip 防护、设置页与 CLI 操作 | 使用者 / 插件发布者 |
-| [`PLUGIN-REGISTRY-PLAN-3.0.2.md`](PLUGIN-REGISTRY-PLAN-3.0.2.md) | 3.0.2 规划(**Proposed,未实施**):插件系统现状审视、问题清单、在线发布平台(签名+GitHub Actions+Cloudflare)方案与分阶段计划 | 维护者 / 架构 |
+| [`PLUGIN-SOURCES.md`](PLUGIN-SOURCES.md) | 插件源协议:schema 1/2、HTTPS zip 包、SHA256/zip-slip 防护、Ed25519 签名与官方源强制验签、身份分层、缓存降级、更新锁源、设置页与 CLI 操作 | 使用者 / 插件发布者 |
 | [`PLUGIN-REGISTRY-SETUP.md`](PLUGIN-REGISTRY-SETUP.md) | 发布平台维护者准备清单与操作指南:域名、Ed25519 密钥、Cloudflare、GitHub Secret/Environment,含自检清单 | 维护者 |
 | [`../examples/README.md`](../examples/README.md) | 插件示例两个最小可运行形态(本地目录插件、CLI 命令 provider),由 CI 真实加载验证 | 插件作者 |
 
@@ -30,6 +29,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [`history/PLUGIN-REGISTRY-PLAN-3.0.2.md`](history/PLUGIN-REGISTRY-PLAN-3.0.2.md) | 3.0.2 插件生态规划(Proposed,阶段 A~D 已落地):现状审视、问题清单、在线发布平台方案与分阶段计划;含 detached 措辞与内联实现出入的注记 |
 | [`history/pyside6-6.12-unban.md`](history/pyside6-6.12-unban.md) | PySide6 上限从 `<6.12` 放宽到 `<6.13` 的完整归因史(SIGSEGV 根因与反向验证) |
 | [`history/CODE-REVIEW-2.1.4.md`](history/CODE-REVIEW-2.1.4.md) | 2.1.4 重度代码审核报告(P1 × 12,已在 2.1.5 修复) |
 | [`history/REFACTOR-PLAN-2.1.3.md`](history/REFACTOR-PLAN-2.1.3.md) | 2.1.3 重构计划(契约止血 / 去重 / 结构拆分 / ruff 门禁),已完成 |
