@@ -102,19 +102,41 @@ jobs:
 
       # 主 smoke test 用 Pages 必然分配的 .pages.dev 子域：自定义域名的 CNAME
       # 在首次部署时可能尚未生效，不能让它把「部署成功」误报成失败。
+      # 部署刚完成时边缘节点传播有延迟（首次部署新子域会短暂 403/404），必须
+      # 轮询等待就绪；只重试网络层错误，验签 / 内容断言失败是确定性错误，立即暴露。
       - name: Smoke test deployed index (pages.dev)
         env:
           PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
         run: |
           uv run python - <<'PY'
           import os
+          import time
+          import urllib.error
           import urllib.request
           from tgmonitor.plugins.registry import PluginIndex
 
           url = f"https://{os.environ['PAGES_PROJECT']}.pages.dev/index.json"
-          raw = urllib.request.urlopen(url, timeout=30).read()
+          deadline = time.monotonic() + 90
+          attempt = 0
+          while True:
+              attempt += 1
+              try:
+                  req = urllib.request.Request(
+                      url, headers={"User-Agent": "tgmon-registry-smoke/1.0"}
+                  )
+                  raw = urllib.request.urlopen(req, timeout=10).read()
+                  break
+              except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as exc:
+                  if time.monotonic() >= deadline:
+                      raise SystemExit(
+                          f"pages.dev 90s 内未就绪（第 {attempt} 次），最后错误: {exc}"
+                      ) from exc
+                  print(f"第 {attempt} 次探测未就绪: {exc}; 3s 后重试", flush=True)
+                  time.sleep(3)
+
           index = PluginIndex.from_bytes(raw, require_signature=True)
           assert index.signer_key_id == "tgmon-2026-12", index.signer_key_id
+          assert any(p.id == "registry_canary" for p in index.plugins), "线上索引缺金丝雀插件"
           print(f"线上索引验签通过：{len(index.plugins)} 个插件, key_id={index.signer_key_id}")
           PY
 
