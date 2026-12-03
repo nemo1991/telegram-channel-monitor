@@ -5,7 +5,8 @@
 > 代码与流水线由后续阶段 A~E 实现，不在本清单内。
 >
 > 状态：**准备步骤已完成**（域名 `tgmon-plugins.tiarea.cn`、key_id `tgmon-2026-12`、
-> 公钥已编译进宿主、Cloudflare/GitHub 配置见第六/七节自检）。规划阶段 A~D 的代码
+> 公钥已编译进宿主、Cloudflare Pages 项目名 `tgmon-plugins`、4 个 GitHub Secret
+> 与 protected environment `plugin-registry-release` 均已配置）。规划阶段 A~D 的代码
 > 已落地；本清单保留为**日后轮换密钥 / 迁移环境时的操作手册**。
 
 ---
@@ -80,7 +81,7 @@ Windows 用户:用 Git Bash 或 WSL 执行上述命令,效果相同。
 key_id 是公钥的逻辑名,写进索引的 `signature.key_id`,供日后轮换。建议带年份与序号:
 
 ```
-official-2026-01
+tgmon-2026-12
 ```
 
 轮换预案:生成新密钥 → 用新 key_id 重签全部索引 → 新公钥随新版本宿主发布 →
@@ -101,7 +102,7 @@ official-2026-01
 
 ### 3.2 创建 Pages 项目(手动,不连 Git)
 
-路径:`Workers & Pages` → `Create` → `Pages` → `Upload assets` → 项目名填 `tgmonitor-plugins`。
+路径:`Workers & Pages` → `Create` → `Pages` → `Upload assets` → 项目名填 `tgmon-plugins`（**必须与其后 Secret `CLOUDFLARE_PAGES_PROJECT` 的值完全一致**,否则 wrangler 找不到项目）。
 
 **选"手动上传"而非"连接 Git"**:产物由 GitHub Actions 用 wrangler 上传,不需要
 Pages 反向连仓库(连 Git 会让 Pages 自己去 build,与我们的签名流程冲突)。
@@ -145,7 +146,7 @@ Dashboard 右侧栏 `Account ID`,或进 Pages 项目后 URL 里的 32 位十六�
 | `PLUGIN_SIGNING_KEY` | `signing-key.pem` **全文**(含 `BEGIN`/`END` 行,原样粘贴) | 二、2.1 |
 | `CLOUDFLARE_API_TOKEN` | API Token | 三、3.3 |
 | `CLOUDFLARE_ACCOUNT_ID` | Account ID | 三、3.4 |
-| `CLOUDFLARE_PAGES_PROJECT` | 项目名,如 `tgmonitor-plugins` | 三、3.2 |
+| `CLOUDFLARE_PAGES_PROJECT` | 项目名 `tgmon-plugins`(与三、3.2 完全一致) | 三、3.2 |
 
 > GitHub Secret 支持多行文本,PEM 全文直接粘贴即可,无需 base64 或转义。
 
@@ -160,8 +161,13 @@ Dashboard 右侧栏 `Account ID`,或进 Pages 项目后 URL 里的 32 位十六�
 | 配置项 | 值 | 理由 |
 |---|---|---|
 | Required reviewers | 至少 1 人(你或另一维护者) | 签名发布需人工审批 |
-| Deployment branches and tags | Selected branches and tags → 只放行 `main` 或发布 tag | 防任意分支触发签名 |
+| Deployment branches and tags | Selected branches and tags → **必须放行 `plugins-v*` tag**(可同时含 `main`) | 防任意分支触发签名 |
 
+> **关键**:发布 workflow 由 `plugins-v*` **tag** 触发,不是分支 push。若这里只放行
+> `main` 分支而漏了 tag 规则,首次打 tag 时部署会被 environment 门禁拦截(任务永久
+> 停在运行中等待审批)。放行规则里要有能匹配 `plugins-v*` 的 tag 模式,例如选
+> "All tags" 或显式添加 `plugins-v*` 通配。
+>
 > 后续流水线会声明 `environment: plugin-registry-release`,从而受上述规则保护。
 > 若把 4 个 Secret 放在 **Environment secrets**(而非 repository secrets),作用域更小、
 > 更安全,但注意 repository-level 的其他 job 就读不到了——阶段 D 实现时会统一处理。
