@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>tgmonitor.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Telegram Channel Monitor</name>
+  <summary>Monitor, archive and export Telegram channels</summary>
+  <description>
+    <p>
+      Telegram Channel Monitor is a desktop application that monitors whitelisted
+      Telegram channels through a user account. It archives messages and media
+      locally, and supports searching and exporting them to JSON, CSV, Markdown
+      and HTML.
+    </p>
+  </description>
+  <launchable type="desktop-id">tgmonitor.desktop</launchable>
+  <url type="homepage">https://github.com/nemo1991/telegram-channel-monitor</url>
+  <url type="bugtracker">https://github.com/nemo1991/telegram-channel-monitor/issues</url>
+  <developer_name>nemo1991</developer_name>
+  <provides>
+    <binary>tgmonitor</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+  </categories>
+</component>
