@@ -54,10 +54,12 @@ from tgmonitor.plugins.registry import (
     install_plugin,
     merge_fetch_results,
     read_installed,
+    read_remote_cache,
     read_sources,
     source_conflicts,
     uninstall_plugin,
     update_available,
+    write_remote_cache,
 )
 from tgmonitor.plugins.schedule import JobSnapshot, SchedulerView, TaskTable
 
@@ -121,7 +123,9 @@ class PluginHost:
         self._tasks = TaskTable()
         # 3.0.1 插件源:最近一次抓取的远端目录缓存。UI / CLI 读它展示可安装
         # 插件;网络失败保留上次成功结果(降级展示,不让列表凭空消失)。
-        self._remote_results: tuple[SourceFetchResult, ...] = ()
+        # 缓存落在 <plugins_dir>/remote_cache.json —— CLI 每子命令独立进程,
+        # 不持久化则 `plugin remote` 永远为空。加载时重新验签,fail closed。
+        self._remote_results: tuple[SourceFetchResult, ...] = read_remote_cache(self._plugins_dir)
 
     @property
     def plugins_dir(self) -> Path:
@@ -567,6 +571,11 @@ class PluginHost:
         """
         fresh = await fetch_all_sources(self._plugins_dir, getter=getter)
         self._remote_results = merge_fetch_results(fresh, self._remote_results)
+        # 写盘失败不能让本次成功抓取变失败（与 enabled/config 同策略）。
+        try:
+            write_remote_cache(self._plugins_dir, self._remote_results)
+        except Exception:
+            log.exception("插件源缓存写盘失败,本次结果仍可用")
         self._notify_state()
         return self._remote_results
 
