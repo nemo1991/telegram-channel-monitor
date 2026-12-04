@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import io
 import json
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from tgmonitor.plugins.host import PLUGIN_HOST, PluginHost
 from tgmonitor.plugins.manifest import parse_version
 from tgmonitor.plugins.registry import (
     MAX_TOTAL_UNCOMPRESSED,
+    USER_AGENT,
     Artifact,
     InstallError,
     PluginIndex,
@@ -109,6 +111,32 @@ def test_index_url_appends_index_json() -> None:
 def test_http_get_rejects_non_https_without_network() -> None:
     with pytest.raises(RegistryFetchError):
         http_get("http://example.com/index.json", 1, 100)
+
+
+def test_http_get_sends_product_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """守护:裸 urllib 的 UA 会被 CDN 403(实测官方源),必须带产品 UA。"""
+    seen: dict[str, str] = {}
+
+    class _Response:
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def geturl(self) -> str:
+            return "https://example.com/index.json"
+
+        def read(self, _n: int) -> bytes:
+            return b"{}"
+
+    def fake_urlopen(req: urllib.request.Request, *, timeout: float) -> _Response:
+        seen["ua"] = req.get_header("User-agent") or ""
+        return _Response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert http_get("https://example.com/index.json", 1, 100) == b"{}"
+    assert seen["ua"] == USER_AGENT
 
 
 def test_parse_index_happy_path() -> None:

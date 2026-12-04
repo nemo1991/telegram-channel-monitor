@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from tgmonitor import __version__
 from tgmonitor.plugins.config import _atomic_write_json, _read_json
 from tgmonitor.plugins.manifest import PLUGIN_API_VERSION, PluginManifest, parse_version
 from tgmonitor.plugins.trust import SignatureError, parse_signature, verify_index_signature
@@ -55,6 +56,9 @@ SUPPORTED_SCHEMAS = (1, 2)
 SOURCES_FILE = "sources.json"
 INSTALLED_FILE = "installed.json"
 DEFAULT_INDEX_NAME = "index.json"
+# Cloudflare 等 CDN 会拦 urllib 默认的 `Python-urllib/<ver>` UA（实测 403），
+# 必须显式带产品标识。阶段 D 的 smoke 已踩过同一坑，协议层同样要带。
+USER_AGENT = f"tgmonitor/{__version__}"
 
 # 内置官方源（3.0.2 阶段 D）：宿主只信任编译进来的这一个官方源，且强制验签。
 # 用户仍可添加任意第三方源，但第三方源签名可选、UI 标「未验证」。
@@ -359,7 +363,8 @@ def http_get(url: str, timeout: float, max_bytes: int) -> bytes:
     if not is_https_url(url):
         raise RegistryFetchError(f"拒绝非 HTTPS URL: {url!r}")
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
             final_url = resp.geturl()
             # 重定向可能把 https 降级成 http —— 最终 URL 再校验一次。
             if not is_https_url(final_url):
