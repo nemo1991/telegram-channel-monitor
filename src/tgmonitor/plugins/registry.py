@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import io
@@ -55,6 +56,8 @@ INDEX_SCHEMA = 2  # 当前支持的索引 schema（3.0.2 加入签名；schema 1
 SUPPORTED_SCHEMAS = (1, 2)
 SOURCES_FILE = "sources.json"
 INSTALLED_FILE = "installed.json"
+REMOTE_CACHE_FILE = "remote_cache.json"
+REMOTE_CACHE_VERSION = 1
 DEFAULT_INDEX_NAME = "index.json"
 # Cloudflare 等 CDN 会拦 urllib 默认的 `Python-urllib/<ver>` UA（实测 403），
 # 必须显式带产品标识。阶段 D 的 smoke 已踩过同一坑，协议层同样要带。
@@ -320,6 +323,9 @@ class SourceFetchResult:
     # 本次抓取失败、plugins 来自上次成功快照（P1-2 缓存降级）。
     # True 时 UI 必须显示「暂时不可用·显示旧快照」，不得当作「确实为空」。
     stale: bool = False
+    # 成功抓取的索引原始字节，供持久化缓存使用；失败结果为空。
+    # 缓存加载时重新走 PluginIndex.from_bytes 验签，篡改缓存同样过不了官方源。
+    raw_index: bytes = field(default=b"", repr=False)
 
     @property
     def verified(self) -> bool:
@@ -473,6 +479,71 @@ def write_installed(plugins_dir: Path, installed: dict[str, InstalledPlugin]) ->
     )
 
 
+# ---- 远端索引缓存（CLI 无状态进程也能列远端插件）----
+
+
+def read_remote_cache(plugins_dir: Path) -> tuple[SourceFetchResult, ...]:
+    """读取上次成功抓取的远端索引快照；损坏 / 验签失败一律跳过该源。
+
+    缓存存索引**原始字节**而非解析结果：加载时复用 `PluginIndex.from_bytes`
+    重新验签（官方源强制），篡改缓存文件也伪造不了 `verified` 身份。已删除
+    的源不再复活 —— 以当前 `sources.json` 为准。
+    """
+    payload = _read_json(plugins_dir / REMOTE_CACHE_FILE, {})
+    if not isinstance(payload, dict) or payload.get("version") != REMOTE_CACHE_VERSION:
+        return ()
+    active_names = {source.name for source in read_sources(plugins_dir)}
+    results: list[SourceFetchResult] = []
+    for item in payload.get("results", ()):
+        if not isinstance(item, dict):
+            continue
+        try:
+            source = PluginSource.from_dict(item.get("source"))
+            if source.name not in active_names:
+                continue
+            index_bytes = base64.b64decode(str(item.get("index_b64", "")), validate=True)
+            # 与在线抓取同一策略:官方源强制验签、第三方可选。
+            index = PluginIndex.from_bytes(
+                index_bytes, require_signature=is_official_source(source)
+            )
+        except Exception as exc:  # noqa: BLE001 - 单条缓存损坏不影响其它源
+            log.warning("插件源缓存条目无效,已跳过: %s", exc)
+            continue
+        raw_error = item.get("error")
+        results.append(
+            SourceFetchResult(
+                source=source,
+                plugins=index.plugins,
+                publisher=index.publisher,
+                signer_key_id=index.signer_key_id,
+                raw_index=index_bytes,
+                error=raw_error if isinstance(raw_error, str) else None,
+                stale=bool(item.get("stale", False)),
+            )
+        )
+    return tuple(results)
+
+
+def write_remote_cache(plugins_dir: Path, results: Sequence[SourceFetchResult]) -> None:
+    """原子写远端索引快照（按源名排序，diff 稳定）。失败源无快照则不落盘。"""
+    entries: list[dict[str, Any]] = []
+    for result in sorted(results, key=lambda r: r.source.name):
+        if not result.raw_index:
+            continue
+        entries.append(
+            {
+                "source": {"name": result.source.name, "url": result.source.url},
+                "index_b64": base64.b64encode(result.raw_index).decode("ascii"),
+                "error": result.error,
+                "stale": result.stale,
+            }
+        )
+    _atomic_write_json(
+        plugins_dir / REMOTE_CACHE_FILE,
+        {"version": REMOTE_CACHE_VERSION, "results": entries},
+    )
+
+
 # ---- 索引抓取 ----
 
 
@@ -504,6 +575,7 @@ async def fetch_source(
         plugins=index.plugins,
         publisher=index.publisher,
         signer_key_id=index.signer_key_id,
+        raw_index=data,
     )
 
 

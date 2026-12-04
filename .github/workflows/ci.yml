@@ -242,6 +242,9 @@ jobs:
               "test_update_ignores_malicious_same_id_source",
               "test_update_rejects_source_url_change",
               "test_merge_failed_source_keeps_stale_snapshot",
+              # 远端索引缓存守护：缓存被篡改必须重新验签拒绝，不能伪造 verified。
+              "test_tampered_cache_fails_closed",
+              "test_host_loads_cache_on_init",
               # 3.0.2 阶段 D 发布平台守护：产物必过宿主验签、官方源强制签名、
               # 可复现打包、端到端安装，防「发布端与宿主验签漂移」静默失效。
               "test_build_registry_index_passes_host_verification",
